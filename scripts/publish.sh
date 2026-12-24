@@ -13,7 +13,8 @@ if gh release view "v$name" -R "$repo" >/dev/null 2>&1; then echo "v$name is alr
 gradle.bat -q testDebugUnitTest assembleRelease
 out=app/build/outputs/apk/release; cp $out/app-arm64-v8a-release.apk "release/Nira-$name-arm64.apk"; cp $out/app-armeabi-v7a-release.apk "release/Nira-$name-armv7.apk"
 python scripts/release.py "$code" "$name" "https://github.com/$repo/releases/download/v$name" "$notes"
-git -c credential.helper= -c credential.helper='!H:/NiraBrowser/tools/gh/bin/gh.exe auth git-credential' push "https://github.com/$repo.git" HEAD:main
+# One big piece: GitHub answered 401 when this git sent the source in chunks.
+git -c http.postBuffer=209715200 -c credential.helper= -c credential.helper='!H:/NiraBrowser/tools/gh/bin/gh.exe auth git-credential' push "https://github.com/$repo.git" HEAD:main
 gh release create "v$name" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "Nira $name" --notes "$notes" "release/Nira-$name-arm64.apk" "release/Nira-$name-armv7.apk" release/nira.json
 gh release edit "v$name" -R "$repo" --draft=false --latest
 sleep 5; curl -fsSL "$url" | cmp - release/nira.json && echo "published: phones can see $name"

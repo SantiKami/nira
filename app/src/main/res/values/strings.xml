@@ -182,7 +182,9 @@
     <string name="a_auto_on">On. New versions install by themselves while you are not using Nira.</string>
     <string name="a_auto_ask">Tap here, then turn on the switch, so that new versions install by themselves</string>
     <string name="a_auto_off">Off. Tap to turn on.</string>
-    <string name="a_open">Made with open source</string>
+    <string name="a_open">Licences</string>
+    <string name="a_gpl">Nira is free software under GPL-3.0, made with yt-dlp, FFmpeg, Brave adblock-rust, EasyList, uBlock filters and more</string>
+    <string name="a_source">Source code of Nira</string>
     <string name="update_tap">Tap to update. Your tabs and downloads stay.</string>
     <string name="update_now">Updating. Nira closes for a moment; open it again after that.</string>
     <string name="note_updates">New versions</string>

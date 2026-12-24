@@ -2,6 +2,7 @@ package app.nira.browser
 
 import app.nira.browser.ui.language
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertTextEquals
@@ -375,6 +376,18 @@ class PhoneTest {
         app.settings.appFound = "${BuildConfig.VERSION_CODE} ${BuildConfig.VERSION_NAME}"
         rule.waitForIdle()
         rule.onNodeWithTag("updateStatus", useUnmergedTree = true).assertTextEquals(app.getString(R.string.up_to_date))
+    }
+
+    @Test fun showsTheLicencesOfWhatIsInside() {
+        ui { state.go(Place.ABOUT) }
+        rule.onNodeWithTag("licences").performScrollTo().performClick()
+        until("licences") { state.place == Place.LICENCES }
+        rule.waitUntil(5000) { rule.onAllNodes(hasText("WITHOUT ANY WARRANTY", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("licenceText", useUnmergedTree = true).performScrollToNode(hasText("FFmpeg\nGPL-3.0", substring = true))
+        rule.onNodeWithTag("licenceText", useUnmergedTree = true).performScrollToNode(hasTestTag("source"))
+        rule.onNodeWithTag("source", useUnmergedTree = true).assertIsDisplayed()
+        ui { state.back() }
+        assertEquals(Place.ABOUT, state.place)
     }
 
     @Test fun refusesAnUpdateThatIsNotOurs() {

@@ -350,7 +350,20 @@ fun AboutScreen(state: AppState, onInstall: () -> Unit) = Screen {
         })
         Row1(Icons.Rounded.Sync, stringResource(R.string.s_tool), note = listOfNotNull("yt-dlp $tool", s.toolCheckedAt.takeIf { it > 0 }?.let { stringResource(R.string.a_checked, ago(it)) }).joinToString("\n"), enabled = false, onClick = {})
         Row1(Icons.Rounded.Block, stringResource(R.string.s_lists), note = if (s.shieldsUpdatedAt == 0L) stringResource(R.string.s_lists_never) else stringResource(R.string.s_lists_at, ago(s.shieldsUpdatedAt)), enabled = false, onClick = {})
-        Row1(Icons.Rounded.Info, stringResource(R.string.a_open), note = "Brave adblock-rust, yt-dlp, FFmpeg, EasyList, uBlock filters", enabled = false, onClick = {})
+        Row1(Icons.Rounded.Info, stringResource(R.string.a_open), Modifier.testTag("licences"), note = stringResource(R.string.a_gpl), onClick = { state.go(Place.LICENCES) })
+    }
+}
+
+/** The parts Nira is made of, their licences and where the source is: whoever has the app is owed these. */
+@Composable
+fun LicencesScreen(state: AppState) = Screen {
+    val parts by produceState(emptyList<String>()) {
+        value = withContext(Dispatchers.IO) { state.app.assets.open("licences.txt").bufferedReader().readText().trim().split("\n\n") }
+    }
+    Bar(stringResource(R.string.a_open), { state.back() })
+    LazyColumn(Modifier.testTag("licenceText"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { TextButton({ state.open("https://github.com/SantiKami/nira") }, Modifier.testTag("source")) { Text(stringResource(R.string.a_source)) } }
+        items(parts) { Text(it.trim('\n'), style = MaterialTheme.typography.bodySmall) }
     }
 }
 

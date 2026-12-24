@@ -182,7 +182,9 @@
     <string name="a_auto_on">เปิดอยู่ รุ่นใหม่จะติดตั้งเองตอนไม่ได้ใช้ Nira</string>
     <string name="a_auto_ask">แตะตรงนี้แล้วเปิดสวิตช์ เพื่อให้รุ่นใหม่ติดตั้งเอง</string>
     <string name="a_auto_off">ปิดอยู่ แตะเพื่อเปิด</string>
-    <string name="a_open">ใช้โอเพนซอร์ส</string>
+    <string name="a_open">สัญญาอนุญาต</string>
+    <string name="a_gpl">Nira เป็นซอฟต์แวร์เสรีตาม GPL-3.0 สร้างจาก yt-dlp, FFmpeg, Brave adblock-rust, EasyList, uBlock filters และอื่นๆ</string>
+    <string name="a_source">ซอร์สโค้ดของ Nira</string>
     <string name="update_tap">แตะเพื่ออัปเดต แท็บและไฟล์ยังอยู่ครบ</string>
     <string name="update_now">กำลังอัปเดต Nira จะปิดสักครู่ แล้วเปิดใหม่ได้เลย</string>
     <string name="note_updates">รุ่นใหม่ของแอป</string>

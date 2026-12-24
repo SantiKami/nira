@@ -1,0 +1,95 @@
+# What Nira is made of: name | licence | where its source is. The texts are in texts/. After a change: python scripts/licences.py
+== In the app
+youtubedl-android 0.18.1 (JunkFood02, yausername) | GPL-3.0 | https://github.com/JunkFood02/youtubedl-android
+yt-dlp and yt-dlp-ejs (with Meriyah and Astring) | Unlicense, ISC, MIT | https://github.com/yt-dlp/yt-dlp
+adblock-rust (Brave) | MPL-2.0 | https://github.com/brave/adblock-rust
+slimt (translator) | GPL-2.0-or-later | https://github.com/DavidVentura/slimt/tree/fdc0f98706b193bf17cb419f2fe08bf1d9913607
+ruy, cpuinfo (in slimt) | Apache-2.0, BSD-2-Clause | https://github.com/google/ruy
+SentencePiece, Abseil, protobuf-lite, darts-clone, esaxx (in slimt) | Apache-2.0, BSD-3-Clause, BSD-2-Clause, MIT | https://github.com/google/sentencepiece
+English to Thai translation model (Mozilla) | MPL-2.0 | https://github.com/mozilla/translations
+AndroidX, Jetpack Compose, Media3, Guava (Google) | Apache-2.0 | https://github.com/androidx
+Kotlin, kotlinx.coroutines, kotlinx.serialization (JetBrains) | Apache-2.0 | https://github.com/JetBrains/kotlin
+JSpecify | Apache-2.0 | https://github.com/jspecify/jspecify
+Jackson 2.11.1 (FasterXML) | Apache-2.0 | https://github.com/FasterXML/jackson
+Commons IO 2.5, Commons Compress 1.12 (Apache Software Foundation) | Apache-2.0 | https://commons.apache.org
+Rust standard library | MIT or Apache-2.0 | https://github.com/rust-lang/rust
+== Filter lists
+EasyList, EasyPrivacy (The EasyList authors, https://easylist.to) | GPL-3.0-or-later or CC BY-SA 3.0 | https://github.com/easylist/easylist
+EasyList Thailand | Apache-2.0 | https://github.com/easylist-thailand/easylist-thailand
+uBlock filters (Raymond Hill and contributors) | GPL-3.0 | https://github.com/uBlockOrigin/uAssets
+Brave Unbreak | MPL-2.0 | https://github.com/brave/adblock-lists
+Brave adblock-resources | MPL-2.0, GPL-3.0 | https://github.com/brave/adblock-resources
+== Python, as built by Termux for youtubedl-android (recipes and patches: https://github.com/termux/termux-packages)
+Python 3.12 | PSF-2.0 | https://github.com/python/cpython
+PyCryptodome | public domain, BSD-2-Clause | https://github.com/Legrandin/pycryptodome
+Mutagen | GPL-2.0-or-later | https://github.com/quodlibet/mutagen
+QuickJS | MIT | https://github.com/quickjs-ng/quickjs
+openssl | Apache-2.0 | https://github.com/openssl/openssl
+libexpat | MIT | https://github.com/libexpat/libexpat
+ncurses | MIT | https://github.com/ThomasDickey/ncurses-snapshots
+gdbm | GPL-3.0 | https://www.gnu.org.ua/software/gdbm/
+readline | GPL-3.0 | https://tiswww.case.edu/php/chet/readline/rltop.html
+sqlite | Public Domain | https://www.sqlite.org
+libandroid-support | Apache-2.0, MIT | https://github.com/termux/libandroid-support
+libandroid-posix-semaphore | MIT | https://man7.org/linux/man-pages/man7/sem_overview.7.html
+libcrypt | BSD 2-Clause | http://michael.dipperstein.com/crypt/
+libc++ | Apache-2.0 with LLVM exception | https://libcxx.llvm.org/
+== FFmpeg 7.1 and its libraries, as built by Termux for youtubedl-android (recipes and patches: https://github.com/termux/termux-packages)
+FFmpeg | GPL-3.0-or-later | https://git.ffmpeg.org/ffmpeg.git
+brotli | MIT | https://github.com/google/brotli
+fftw | GPL-2.0 | http://www.fftw.org/
+fontconfig | MIT | https://gitlab.freedesktop.org/fontconfig/fontconfig
+freetype | FreeType License or GPL-2.0 | https://www.freetype.org
+fribidi | LGPL-2.0 | https://github.com/fribidi/fribidi
+game-music-emu | LGPL-2.1 | https://github.com/libgme/game-music-emu
+glib | LGPL-2.1 | https://developer.gnome.org/glib/
+harfbuzz | MIT | https://github.com/harfbuzz/harfbuzz
+libandroid-glob | BSD 3-Clause | https://man7.org/linux/man-pages/man3/glob.3.html
+libaom | BSD 2-Clause | https://aomedia.org/
+libass | ISC | https://github.com/libass/libass
+libbluray | LGPL-2.1 | https://code.videolan.org/videolan/libbluray
+libbz2 | bzip2-1.0.6 | http://www.bzip.org/
+libdav1d | BSD 2-Clause | https://code.videolan.org/videolan/dav1d/
+libffi | MIT | https://github.com/libffi/libffi
+libgmp | LGPL-3.0 | https://gmplib.org/
+libgnutls | LGPL-2.1, GPL-3.0 | https://www.gnutls.org/
+libgraphite | LGPL-2.0 | https://github.com/silnrsi/graphite
+libiconv | LGPL-2.1, GPL-3.0 | https://www.gnu.org/software/libiconv/
+libidn2 | LGPL-3.0, GPL-2.0, GPL-3.0 | https://www.gnu.org/software/libidn/#libidn2
+liblzma | LGPL-2.1, GPL-2.0, GPL-3.0 | https://github.com/tukaani-project/xz
+libmp3lame | LGPL-2.0 | https://lame.sourceforge.io/
+libnettle | GPL-2.0, LGPL-3.0 | https://www.lysator.liu.se/~nisse/nettle/
+libogg | BSD 3-Clause | https://github.com/xiph/ogg
+libopencore-amr | Apache-2.0 | https://sourceforge.net/projects/opencore-amr/
+libopenmpt | BSD 3-Clause | https://lib.openmpt.org/libopenmpt/
+libopus | BSD 3-Clause | https://www.opus-codec.org/
+libpng | Libpng | https://github.com/pnggroup/libpng
+librav1e | BSD 2-Clause | https://github.com/xiph/rav1e
+librubberband | GPL-2.0 | https://breakfastquay.com/rubberband/
+libsamplerate | BSD-2-Clause | https://github.com/libsndfile/libsamplerate
+libsodium | ISC | https://github.com/jedisct1/libsodium
+libsoxr | LGPL-2.1 | https://sourceforge.net/projects/soxr/
+libsrt | MPL-2.0 | https://github.com/Haivision/srt
+libssh | LGPL-2.1, BSD 2-Clause | https://www.libssh.org/
+libsvtav1 | BSD-3-Clause-Clear, BSD-2-Clause | https://gitlab.com/AOMediaCodec/SVT-AV1
+libtheora | BSD-3-Clause | https://www.theora.org/
+libudfread | LGPL-2.1 | https://code.videolan.org/videolan/libudfread/
+libunistring | LGPL-3.0, GPL-2.0 | https://www.gnu.org/software/libunistring/
+libvidstab | GPL-2.0 | https://github.com/georgmartius/vid.stab
+libvmaf | BSD-2-Clause-Patent | https://github.com/Netflix/vmaf
+libvo-amrwbenc | Apache-2.0 | https://sourceforge.net/projects/opencore-amr/
+libvorbis | BSD 3-Clause | https://xiph.org/vorbis/
+libvpx | BSD 3-Clause | https://github.com/webmproject/libvpx
+libwebp | BSD 3-Clause | https://github.com/webmproject/libwebp
+libx264 | GPL-2.0 | https://code.videolan.org/videolan/x264
+libx265 | GPL-2.0 | https://github.com/Multicorewareinc/x265
+libxml2 | MIT | https://gitlab.gnome.org/GNOME/libxml2/-/wikis/home
+libzimg | WTFPL | https://github.com/sekrit-twc/zimg
+libzmq | MPL-2.0 or LGPL-3.0 | https://github.com/zeromq/libzmq
+littlecms | MIT | https://github.com/mm2/Little-CMS
+ocl-icd | BSD 2-Clause | https://github.com/OCL-dev/ocl-icd
+pcre2 | BSD 3-Clause | https://github.com/PCRE2Project/pcre2
+v4l-utils | LGPL-2.1 | https://git.linuxtv.org/v4l-utils.git
+xvidcore | GPL-2.0 | https://www.xvid.com/
+zlib | ZLIB | https://github.com/madler/zlib
+mpg123 | LGPL-2.1 | https://www.mpg123.de

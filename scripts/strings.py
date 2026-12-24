@@ -182,7 +182,9 @@ a_checked|Last checked %s|เช็กล่าสุด %s
 a_auto_on|On. New versions install by themselves while you are not using Nira.|เปิดอยู่ รุ่นใหม่จะติดตั้งเองตอนไม่ได้ใช้ Nira
 a_auto_ask|Tap here, then turn on the switch, so that new versions install by themselves|แตะตรงนี้แล้วเปิดสวิตช์ เพื่อให้รุ่นใหม่ติดตั้งเอง
 a_auto_off|Off. Tap to turn on.|ปิดอยู่ แตะเพื่อเปิด
-a_open|Made with open source|ใช้โอเพนซอร์ส
+a_open|Licences|สัญญาอนุญาต
+a_gpl|Nira is free software under GPL-3.0, made with yt-dlp, FFmpeg, Brave adblock-rust, EasyList, uBlock filters and more|Nira เป็นซอฟต์แวร์เสรีตาม GPL-3.0 สร้างจาก yt-dlp, FFmpeg, Brave adblock-rust, EasyList, uBlock filters และอื่นๆ
+a_source|Source code of Nira|ซอร์สโค้ดของ Nira
 update_tap|Tap to update. Your tabs and downloads stay.|แตะเพื่ออัปเดต แท็บและไฟล์ยังอยู่ครบ
 update_now|Updating. Nira closes for a moment; open it again after that.|กำลังอัปเดต Nira จะปิดสักครู่ แล้วเปิดใหม่ได้เลย
 note_updates|New versions|รุ่นใหม่ของแอป

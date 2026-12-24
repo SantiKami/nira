@@ -24,5 +24,10 @@ gradle.bat assembleDebug assembleDebugAndroidTest && bash scripts/phone-tests.sh
 `nira-release.jks` และ `keystore.properties` คือกุญแจเซ็นแอป สำรองไว้และอย่าเผยแพร่ ถ้าหายจะออกอัปเดตทับตัวเดิมไม่ได้
 
 ## สัญญาอนุญาต
-GPL-3.0 (ดู LICENSE) เพราะรวม youtubedl-android ซึ่งเป็น GPL-3.0 ถ้าแจกแอปต้องเปิดซอร์สให้ผู้รับด้วย
-ส่วนอื่น: adblock-rust และ adblock-resources (MPL-2.0), yt-dlp (Unlicense), FFmpeg (LGPL/GPL), EasyList (GPL-3/CC BY-SA), uBlock filters (GPL-3), slimt (GPL-2.0-or-later) และชุดแปลอังกฤษ-ไทยของ Mozilla (MPL-2.0)
+Nira ใช้ GPL-3.0 (ดู [LICENSE](LICENSE)) เพราะรวม youtubedl-android และ FFmpeg ที่เป็น GPL-3.0 ใครได้แอปไปต้องได้ซอร์สโค้ดรุ่นเดียวกันด้วย ซึ่งอยู่ที่แท็กของรุ่นนั้น
+
+- [licences/parts.txt](licences/parts.txt): ส่วนประกอบทุกตัว สัญญา และที่อยู่ซอร์สโค้ด
+- [licences/texts](licences/texts): ข้อความสัญญาและชื่อเจ้าของลิขสิทธิ์
+- ในแอป: เกี่ยวกับ Nira > สัญญาอนุญาต
+
+Nira ไม่ได้จัดทำหรือรับรองโดย Brave, YouTube, Mozilla หรือผู้สร้างส่วนประกอบเหล่านี้

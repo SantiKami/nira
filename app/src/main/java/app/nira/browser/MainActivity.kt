@@ -50,6 +50,7 @@ import app.nira.browser.download.Kind
 import app.nira.browser.download.MediaInfo
 import app.nira.browser.play.PagePlayService
 import app.nira.browser.ui.AboutScreen
+import app.nira.browser.ui.LicencesScreen
 import app.nira.browser.ui.AppState
 import app.nira.browser.ui.dropPictures
 import app.nira.browser.ui.Ask
@@ -158,6 +159,7 @@ class MainActivity : ComponentActivity(), Tab.Host {
                         Place.LIBRARY -> LibraryScreen(state)
                         Place.SETTINGS -> SettingsScreen(state, ::askDefaultBrowser) { clearData(); state.browser.closeAll(); state.say(R.string.cleared) }
                         Place.ABOUT -> AboutScreen(state, ::updateApp)
+                        Place.LICENCES -> LicencesScreen(state)
                     }
                     Sheets(state, ::save, ::share)
                     Questions()

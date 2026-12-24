@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import app.nira.browser.data.Db
+import app.nira.browser.data.Playlists
 import app.nira.browser.data.Settings
 import app.nira.browser.download.Downloads
 import app.nira.browser.download.MediaTool
@@ -23,6 +24,7 @@ class NiraApp : Application() {
     lateinit var shields: Shields; private set
     lateinit var media: MediaTool; private set
     lateinit var downloads: Downloads; private set
+    lateinit var playlists: Playlists; private set
     val appUpdate by lazy { AppUpdate(this) }
     /** Screens of ours that someone can see. */
     private var screens = 0
@@ -44,6 +46,7 @@ class NiraApp : Application() {
         shields = Shields(this, settings)
         media = MediaTool(this)
         downloads = Downloads(this, db)
+        playlists = Playlists(db)
         scope.launch(Dispatchers.IO) { runCatching { shields.start() }.onFailure { android.util.Log.e("Nira", "shields", it) } }
         // Not while the first screen is being drawn.
         scope.launch(Dispatchers.IO) { delay(5000); UpdateJob.schedule(this@NiraApp) }

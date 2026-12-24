@@ -16,6 +16,9 @@ enum class Search(val label: String, val template: String) {
 
 enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 
+/** What a playlist does at the end of a song or of the list. */
+enum class Repeat { ALL, ONE, OFF }
+
 /** Preferences that the screens can observe directly. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -28,6 +31,7 @@ class Settings(context: Context) {
     var playOn by bool("playOn", true)
     var autoUpdate by bool("autoUpdate", true)
     var saveSubs by bool("saveSubs", true)
+    var subLang by text("subLang", app.nira.browser.download.SubtitlePicker.FIRST)
     var welcomed by bool("welcomed", false)
     var installAsked by bool("installAsked", false)
     /** Changes many times per page, so it is written to disk only by [keep]. */
@@ -44,6 +48,11 @@ class Settings(context: Context) {
     var search: Search
         get() = Search.entries.firstOrNull { it.name == searchName } ?: Search.BRAVE
         set(v) { searchName = v.name }
+
+    private var repeatName by text("repeat", Repeat.ALL.name)
+    var repeat: Repeat
+        get() = Repeat.entries.firstOrNull { it.name == repeatName } ?: Repeat.ALL
+        set(v) { repeatName = v.name }
 
     private var themeName by text("theme", ThemeChoice.SYSTEM.name)
     var theme: ThemeChoice

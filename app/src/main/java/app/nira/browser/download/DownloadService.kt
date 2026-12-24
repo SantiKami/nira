@@ -1,5 +1,7 @@
 package app.nira.browser.download
 
+import android.media.MediaFormat
+import android.media.MediaExtractor
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -154,12 +156,23 @@ class DownloadService : Service() {
         if (downloads.get(id)?.state != JobState.RUNNING) return
         downloads.change(id, persist = false) { it.copy(finishing = true, speed = 0) }
         val size = file.length()
+        // Sites may refuse a language they had listed; remember what is really in there.
+        val subs = job.subs?.let { SubtitlePicker.arrived(it, runCatching { textTracks(file) }.getOrDefault(emptyList())) }
         val (uri, mime) = publish(job, file)
         dir.deleteRecursively()
         downloads.change(id) {
-            it.copy(state = JobState.DONE, finishing = false, uri = uri.toString(), mime = mime, done = size, total = size, at = System.currentTimeMillis())
+            it.copy(state = JobState.DONE, finishing = false, uri = uri.toString(), mime = mime, subs = subs, done = size, total = size, at = System.currentTimeMillis())
         }
         downloads.get(id)?.let(::finishedNote)
+    }
+
+    private fun textTracks(file: File): List<String> {
+        val m = MediaExtractor()
+        try {
+            m.setDataSource(file.path)
+            return (0 until m.trackCount).map(m::getTrackFormat).filter { f -> f.getString(MediaFormat.KEY_MIME).orEmpty().let { it.startsWith("text/") || it == "application/x-subrip" } }
+                .mapNotNull { it.getString(MediaFormat.KEY_LANGUAGE) }.distinct()
+        } finally { m.release() }
     }
 
     private fun report(id: String, done: Long?, total: Long?, speed: Long, finishing: Boolean = false) = downloads.change(id, persist = false) {

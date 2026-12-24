@@ -12,7 +12,7 @@ import app.nira.browser.download.Kind
 data class Page(val url: String, val title: String, val at: Long)
 
 /** Everything stays on the phone. */
-class Db(context: Context) : SQLiteOpenHelper(context, "nira.db", null, 2) {
+class Db(context: Context) : SQLiteOpenHelper(context, "nira.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, at INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX history_at ON history(at DESC)")
@@ -22,10 +22,17 @@ class Db(context: Context) : SQLiteOpenHelper(context, "nira.db", null, 2) {
                 "height INTEGER NOT NULL, audio TEXT NOT NULL, referer TEXT, state TEXT NOT NULL, done INTEGER NOT NULL, total INTEGER NOT NULL," +
                 "uri TEXT, mime TEXT, error TEXT, at INTEGER NOT NULL, subs TEXT)",
         )
+        playlistTables(db)
+    }
+
+    private fun playlistTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE playlists(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE playlist_items(list INTEGER NOT NULL, job TEXT NOT NULL, place INTEGER NOT NULL, PRIMARY KEY(list, job))")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
         if (from < 2) db.execSQL("ALTER TABLE downloads ADD COLUMN subs TEXT")
+        if (from < 3) playlistTables(db)
     }
 
     fun visit(url: String, title: String) = putPage("history", url, title)
@@ -64,7 +71,32 @@ class Db(context: Context) : SQLiteOpenHelper(context, "nira.db", null, 2) {
         writableDatabase.insertWithOnConflict("downloads", null, v, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun deleteJob(id: String) { writableDatabase.delete("downloads", "id=?", arrayOf(id)) }
+    fun deleteJob(id: String) {
+        writableDatabase.delete("downloads", "id=?", arrayOf(id))
+        writableDatabase.delete("playlist_items", "job=?", arrayOf(id))
+    }
+
+    fun playlists(): List<Playlist> {
+        val items = readableDatabase.rawQuery("SELECT list,job FROM playlist_items ORDER BY list,place", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) }
+        }.groupBy({ it.first }, { it.second })
+        return readableDatabase.rawQuery("SELECT id,name FROM playlists ORDER BY id", null).use { c ->
+            buildList { while (c.moveToNext()) add(Playlist(c.getLong(0), c.getString(1), items[c.getLong(0)].orEmpty())) }
+        }
+    }
+
+    fun newPlaylist(name: String) = writableDatabase.insertOrThrow("playlists", null, ContentValues().apply { put("name", name) })
+    fun deletePlaylist(id: Long) { fillPlaylist(id, emptyList()); writableDatabase.delete("playlists", "id=?", arrayOf("$id")) }
+
+    fun fillPlaylist(id: Long, jobs: List<String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("playlist_items", "list=?", arrayOf("$id"))
+            jobs.forEachIndexed { i, job -> db.insertOrThrow("playlist_items", null, ContentValues().apply { put("list", id); put("job", job); put("place", i) }) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
 
     fun jobs(): List<Job> = readableDatabase.rawQuery("SELECT * FROM downloads ORDER BY at DESC", null).use { c ->
         fun Cursor.s(name: String) = getString(getColumnIndexOrThrow(name))

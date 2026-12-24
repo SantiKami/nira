@@ -1,5 +1,8 @@
 package app.nira.browser
 
+import androidx.media3.common.util.RepeatModeUtil
+import androidx.media3.common.Timeline
+import app.nira.browser.data.Repeat
 import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Context
@@ -34,6 +37,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import app.nira.browser.download.Job
+import app.nira.browser.download.SubtitlePicker
 import app.nira.browser.play.PlaybackService
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -54,7 +58,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        view = PlayerView(this).apply { setShowNextButton(false); setShowPreviousButton(false); setShowSubtitleButton(true); controllerShowTimeoutMs = 2500 }
+        view = PlayerView(this).apply { setShowSubtitleButton(true); setRepeatToggleModes(RepeatModeUtil.REPEAT_TOGGLE_MODE_ALL or RepeatModeUtil.REPEAT_TOGGLE_MODE_ONE); controllerShowTimeoutMs = 2500 }
         val top = topBar()
         setContentView(FrameLayout(this).apply { addView(view); addView(top, FrameLayout.LayoutParams(-1, -2)) })
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { top.visibility = it })
@@ -105,23 +109,55 @@ class PlayerActivity : ComponentActivity() {
 
     private val watcher = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
+            // In a list the service moves on to the next one.
+            if ((player?.mediaItemCount ?: 0) > 1) return
             Toast.makeText(this@PlayerActivity, R.string.file_gone, Toast.LENGTH_LONG).show()
             finish()
         }
+        override fun onRepeatModeChanged(mode: Int) {
+            // A choice made while a list plays is kept for the lists.
+            if ((player?.mediaItemCount ?: 0) > 1) nira.settings.repeat = when (mode) { Player.REPEAT_MODE_ALL -> Repeat.ALL; Player.REPEAT_MODE_ONE -> Repeat.ONE; else -> Repeat.OFF }
+        }
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) = listButtons()
         override fun onMediaMetadataChanged(data: MediaMetadata) { name.text = data.title }
     }
 
     private fun load() {
         val p = player ?: return
+        val list = wanted?.getStringArrayExtra("list")
+        if (list != null) {
+            val jobs = list.mapNotNull(nira.downloads::get).filter { it.uri != null }
+            val at = jobs.indexOfFirst { it.id == wanted?.getStringExtra("at") }.coerceAtLeast(0)
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguages(nira.settings.subLang, "en").build()
+            p.setMediaItems(jobs.map { item(it.uri!!, it.title) }, at, 0)
+            p.shuffleModeEnabled = wanted?.getBooleanExtra("mix", false) == true
+            p.repeatMode = when (nira.settings.repeat) { Repeat.ALL -> Player.REPEAT_MODE_ALL; Repeat.ONE -> Player.REPEAT_MODE_ONE; Repeat.OFF -> Player.REPEAT_MODE_OFF }
+            p.prepare()
+            p.play()
+            wanted = null
+        }
+        listButtons()
         val file = wanted?.data?.toString()
         // Opened from the notification, or the same file again: just carry on.
-        if (file != null && p.currentMediaItem?.mediaId != file) {
-            p.setMediaItem(MediaItem.Builder().setMediaId(file).setMediaMetadata(MediaMetadata.Builder().setTitle(wanted?.getStringExtra("title")).build()).build())
+        if (file != null && (p.currentMediaItem?.mediaId != file || p.mediaItemCount > 1)) {
+            val languages = listOfNotNull(wanted?.getStringExtra("sub"), nira.settings.subLang, "en").distinct()
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguages(*languages.toTypedArray()).build()
+            p.setMediaItem(item(file, wanted?.getStringExtra("title")))
+            // One file ends when it ends. Only now: while the list is still there, this would count as a choice for the lists.
+            p.repeatMode = Player.REPEAT_MODE_OFF
+            p.shuffleModeEnabled = false
             p.prepare()
         }
         if (file != null) p.play()
         wanted = null
         if (p.currentMediaItem == null) finish() else name.text = p.mediaMetadata.title
+    }
+
+    private fun item(file: String, title: String?) = MediaItem.Builder().setMediaId(file).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build()
+
+    private fun listButtons() {
+        val several = (player?.mediaItemCount ?: 0) > 1
+        view.setShowNextButton(several); view.setShowPreviousButton(several); view.setShowShuffleButton(several)
     }
 
     /** Nobody sees the picture in the background, so don't spend battery on it. */
@@ -131,8 +167,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun hasPicture() = player?.currentTracks?.isTypeSupported(C.TRACK_TYPE_VIDEO) == true
 
-    /** Back: a video is over, a song goes on. */
-    private fun leave() { goOn = !hasPicture(); finish() }
+    /** Back: a video is over; a song or a whole list goes on. */
+    private fun leave() { goOn = !hasPicture() || (player?.mediaItemCount ?: 0) > 1; finish() }
 
     override fun onUserLeaveHint() {
         val size = player?.videoSize ?: return
@@ -166,9 +202,15 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
+        /** @param mix in a random order; [at] is still the first. */
+        fun playAll(context: Context, jobs: List<Job>, at: Int, mix: Boolean) {
+            val first = jobs.getOrNull(at) ?: return
+            context.startActivity(Intent(context, PlayerActivity::class.java).putExtra("list", jobs.map { it.id }.toTypedArray()).putExtra("at", first.id).putExtra("mix", mix))
+        }
+
         fun play(context: Context, job: Job) {
             val uri = job.uri ?: return
-            context.startActivity(Intent(context, PlayerActivity::class.java).setData(Uri.parse(uri)).putExtra("title", job.title))
+            context.startActivity(Intent(context, PlayerActivity::class.java).setData(Uri.parse(uri)).putExtra("title", job.title).putExtra("sub", SubtitlePicker.first(job.subs)))
         }
     }
 }

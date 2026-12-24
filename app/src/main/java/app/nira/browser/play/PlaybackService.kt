@@ -1,5 +1,7 @@
 package app.nira.browser.play
 
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.annotation.OptIn
@@ -25,8 +27,20 @@ class PlaybackService : MediaSessionService() {
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_LOCAL).build()
-        // Thai if the video has it, else English.
+        // Thai if the video has it, else English. PlayerActivity puts the language chosen for a file in front.
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredTextLanguages(SubtitlePicker.FIRST, "en").build()
+        player.addListener(object : Player.Listener {
+            private var broken = 0
+            override fun onIsPlayingChanged(playing: Boolean) { if (playing) broken = 0 }
+            /** A file that is gone shouldn't silence the rest of the list; a list with nothing left ends. */
+            override fun onPlayerError(error: PlaybackException) {
+                if (!player.hasNextMediaItem() || ++broken >= player.mediaItemCount) return
+                // Not "next": while one song repeats, that would be the broken one again.
+                player.seekTo(player.nextMediaItemIndex.takeIf { it != player.currentMediaItemIndex } ?: ((player.currentMediaItemIndex + 1) % player.mediaItemCount), 0)
+                player.prepare()
+                player.play()
+            }
+        })
         val back = PendingIntent.getActivity(this, 3, Intent(this, PlayerActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, player).setSessionActivity(back).setCallback(Files()).build()
         running = true

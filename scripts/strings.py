@@ -188,6 +188,31 @@ note_updates|New versions|รุ่นใหม่ของแอป
 note_playing|Playing in the background|กำลังเล่นพื้นหลัง
 listen_only|Sound only, in the background|ฟังแค่เสียงในพื้นหลัง
 subs|Subtitles|ซับไตเติล
+subs_in|%s subtitles|ซับ%s
+subs_or|%1$s or %2$s subtitles|ซับ%1$sหรือ%2$s
+playlists|Playlists|เพลย์ลิสต์
+all_songs|All songs|เพลงทั้งหมด
+n_songs|Items: %s|%s รายการ
+new_playlist|New playlist|สร้างเพลย์ลิสต์ใหม่
+playlist_name|Name|ชื่อเพลย์ลิสต์
+create|Create|สร้าง
+add_playlist|Add to playlist|เพิ่มในเพลย์ลิสต์
+added_playlist|Added to the playlist|เพิ่มในเพลย์ลิสต์แล้ว
+leave_playlist|Take out of this playlist|เอาออกจากเพลย์ลิสต์นี้
+delete_playlist|Delete playlist|ลบเพลย์ลิสต์
+delete_playlist_body|The songs and videos themselves stay.|ตัวเพลงและวิดีโอยังอยู่ครบ
+empty_playlist|Nothing here yet|ยังไม่มีเพลงในนี้
+empty_playlist_hint|In Downloads, tap ⋮ next to a song and choose Add to playlist|ในหน้าดาวน์โหลด แตะ ⋮ ข้างเพลง แล้วเลือก เพิ่มในเพลย์ลิสต์
+play_all|Play all|เล่นทั้งหมด
+shuffle|Shuffle|สลับเพลง
+repeat|Repeat|เล่นวน
+repeat_all|The whole list|วนทั้งรายการ
+repeat_one|One song|วนเพลงเดียว
+repeat_off|Off|ไม่วน
+move_up|Move up|เลื่อนขึ้น
+move_down|Move down|เลื่อนลง
+subs_other|Choose the subtitle language|เลือกภาษาซับ
+s_sub|Subtitle language|ภาษาซับไตเติล
 subs_auto|automatic|อัตโนมัติ
 s_play|Keep playing in the background|เล่นต่อในพื้นหลัง
 s_play_b|Sound goes on when you leave the app or lock the screen|เสียงเล่นต่อเมื่อออกจากแอปหรือปิดหน้าจอ

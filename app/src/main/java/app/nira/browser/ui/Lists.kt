@@ -1,5 +1,7 @@
 package app.nira.browser.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Button
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -108,18 +110,30 @@ fun DownloadsScreen(state: AppState) = Screen {
     val jobs by state.app.downloads.jobs.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf<Kind?>(null) }
     var doomed by remember { mutableStateOf<Job?>(null) }
-    Bar(stringResource(R.string.downloads), { state.back() }) {
+    var toList by remember { mutableStateOf<Job?>(null) }
+    var lists by rememberSaveable { mutableStateOf(false) }
+    var list by rememberSaveable { mutableStateOf<Long?>(null) }
+    val back: () -> Unit = { if (list != null) list = null else state.back() }
+    BackHandler(list != null) { list = null }
+    Bar(stringResource(R.string.downloads), back) {
         IconAct(Icons.Rounded.ContentPasteGo, R.string.paste_link) { clipLink(context)?.let { state.lookFor(it) } ?: state.say(R.string.paste_none) }
     }
     if (jobs.isEmpty()) { Empty(Icons.Rounded.Download, stringResource(R.string.no_downloads), stringResource(R.string.no_downloads_hint)); return@Screen }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
         listOf(null to R.string.all, Kind.VIDEO to R.string.video, Kind.AUDIO to R.string.audio, Kind.FILE to R.string.files).forEach { (k, label) ->
-            FilterChip(filter == k, { filter = k }, { Text(stringResource(label)) })
+            FilterChip(!lists && filter == k, { filter = k; lists = false; list = null }, { Text(stringResource(label)) })
+            // Second, so that it is in sight on a narrow phone.
+            if (k == null) FilterChip(lists, { lists = true; list = null }, { Text(stringResource(R.string.playlists)) }, Modifier.testTag("playlists"))
         }
     }
+    if (lists) { list.let { if (it == null) PlaylistList(state, jobs) { l -> list = l } else PlaylistPage(state, jobs, it) { list = null } }; return@Screen }
     LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        items(jobs.filter { filter == null || it.kind == filter }, key = { it.id }) { job -> JobRow(state, job, Modifier.animateItem()) { if (job.state == JobState.DONE) doomed = job else state.app.downloads.remove(job.id, false) } }
+        items(jobs.filter { filter == null || it.kind == filter }, key = { it.id }) { job -> JobRow(state, job, Modifier.animateItem(), onOpen = null, onRemove = { if (job.state == JobState.DONE) doomed = job else state.app.downloads.remove(job.id, false) }) { close ->
+                if (job.state == JobState.DONE && job.kind != Kind.FILE) DropdownMenuItem({ Text(stringResource(R.string.add_playlist)) }, { close(); toList = job })
+            }
+        }
     }
+    toList?.let { AddToPlaylist(state, it) { toList = null } }
     doomed?.let { job ->
         Ask(stringResource(R.string.delete_title), stringResource(R.string.delete_body), stringResource(R.string.delete), stringResource(R.string.cancel),
             { state.app.downloads.remove(job.id, true); doomed = null }, { doomed = null }, danger = true)
@@ -127,13 +141,13 @@ fun DownloadsScreen(state: AppState) = Screen {
 }
 
 @Composable
-private fun JobRow(state: AppState, job: Job, modifier: Modifier, onRemove: () -> Unit) {
+fun JobRow(state: AppState, job: Job, modifier: Modifier, onOpen: (() -> Unit)?, onRemove: (() -> Unit)?, menuItems: @Composable (close: () -> Unit) -> Unit = {}) {
     val context = LocalContext.current
     val downloads = state.app.downloads
     var menu by remember { mutableStateOf(false) }
     val fallback = when (job.kind) { Kind.VIDEO -> Icons.Rounded.Movie; Kind.AUDIO -> Icons.Rounded.MusicNote; Kind.FILE -> Icons.AutoMirrored.Rounded.InsertDriveFile }
     Row(
-        modifier.fillMaxWidth().clickable(job.state == JobState.DONE) { if (!openJob(context, state.browser.current, job)) state.say(R.string.no_app) }
+        modifier.fillMaxWidth().clickable(job.state == JobState.DONE) { if (onOpen != null) onOpen() else if (!openJob(context, state.browser.current, job)) state.say(R.string.no_app) }
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp).testTag("job"),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
     ) {
@@ -157,11 +171,12 @@ private fun JobRow(state: AppState, job: Job, modifier: Modifier, onRemove: () -
         Box {
             IconAct(Icons.Rounded.MoreVert, R.string.more) { menu = true }
             DropdownMenu(menu, { menu = false }) {
+                menuItems { menu = false }
                 if (job.state == JobState.DONE) {
                     DropdownMenuItem({ Text(stringResource(R.string.share)) }, { menu = false; shareFile(context, job) })
                 }
                 if (job.kind != Kind.FILE) DropdownMenuItem({ Text(stringResource(R.string.open) + ": " + app.nira.browser.web.UrlTools.host(job.source)) }, { menu = false; state.browser.add(job.referer ?: job.source, after = state.browser.current); state.browse() })
-                DropdownMenuItem({ Text(stringResource(if (job.state == JobState.DONE) R.string.delete else R.string.remove)) }, { menu = false; onRemove() })
+                if (onRemove != null) DropdownMenuItem({ Text(stringResource(if (job.state == JobState.DONE) R.string.delete else R.string.remove)) }, { menu = false; onRemove() })
             }
         }
     }
@@ -175,7 +190,7 @@ private fun status(job: Job): String {
         JobState.QUEUED -> stringResource(R.string.state_queued)
         JobState.RUNNING -> if (job.done == 0L) stringResource(R.string.preparing) else if (job.finishing) stringResource(R.string.finishing) else listOfNotNull(amount, job.speed.takeIf { it > 0 }?.let { c.size(it) + "/s" }).joinToString(" · ").ifEmpty { stringResource(R.string.preparing) }
         JobState.PAUSED -> if (job.error == DownloadService.WIFI) stringResource(R.string.state_wifi) else listOfNotNull(stringResource(R.string.state_paused), amount).joinToString(" · ")
-        JobState.DONE -> c.size(job.total) + " · " + DateUtils.getRelativeTimeSpanString(job.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+        JobState.DONE -> c.size(job.total) + " · " + ago(job.at) + job.subs?.let { " · " + stringResource(R.string.subs_in, it.removePrefix("auto:").split(',').joinToString(", ", transform = ::language)) }.orEmpty()
         JobState.FAILED -> stringResource((Trouble.entries.firstOrNull { it.name == job.error } ?: Trouble.OTHER).text())
     }
 }
@@ -253,6 +268,7 @@ fun SettingsScreen(state: AppState, onDefault: () -> Unit, onClear: () -> Unit) 
         else stringResource(R.string.s_lists_at, DateUtils.getRelativeTimeSpanString(s.shieldsUpdatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS))
         Row1(Icons.Rounded.Block, stringResource(R.string.s_lists), note = lists, enabled = busy == null, onClick = { run(1) { state.app.shields.update(); true } })
         Section(R.string.s_downloads)
+        Row1(Icons.Rounded.Subtitles, stringResource(R.string.s_sub), Modifier.testTag("subDefault"), note = language(s.subLang), onClick = { pick = 4 })
         Toggle(Icons.Rounded.Wifi, R.string.s_wifi, R.string.s_wifi_b, s.wifiOnly) { s.wifiOnly = it }
         Toggle(Icons.Rounded.Login, R.string.s_login, R.string.s_login_b, s.useSiteLogin) { s.useSiteLogin = it }
         Row1(Icons.Rounded.Sync, stringResource(R.string.s_tool), note = if (busy == 2) stringResource(R.string.working) else stringResource(R.string.s_tool_b, tool), enabled = busy == null, onClick = { run(2) { state.app.media.update() } })
@@ -265,9 +281,12 @@ fun SettingsScreen(state: AppState, onDefault: () -> Unit, onClear: () -> Unit) 
     when (pick) {
         1 -> Choice(R.string.s_search, Search.entries.map { it to it.label }, s.search, { s.search = it; pick = 0 }) { pick = 0 }
         2 -> Choice(R.string.s_theme, ThemeChoice.entries.map { it to stringResource(it.label()) }, s.theme, { s.theme = it; pick = 0 }) { pick = 0 }
+        4 -> Choice(R.string.s_sub, SUB_LANGUAGES.map { it to language(it) }, s.subLang, { s.subLang = it; pick = 0 }) { pick = 0 }
         3 -> Ask(stringResource(R.string.s_clear_title), stringResource(R.string.s_clear_body), stringResource(R.string.clear), stringResource(R.string.cancel), { pick = 0; onClear() }, { pick = 0 }, danger = true)
     }
 }
+
+private val SUB_LANGUAGES = listOf("th", "en", "zh", "ja", "ko", "lo", "my", "km", "vi", "ms", "id", "hi", "ar", "ru", "de", "fr", "es", "pt")
 
 private fun ago(time: Long) = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
 
@@ -348,7 +367,7 @@ private fun Toggle(icon: androidx.compose.ui.graphics.vector.ImageVector, title:
 private fun <T> Choice(title: Int, options: List<Pair<T, String>>, now: T, onPick: (T) -> Unit, onClose: () -> Unit) = AlertDialog(
     onDismissRequest = onClose, title = { Text(stringResource(title), style = MaterialTheme.typography.titleLarge) },
     text = {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             options.forEach { (value, label) ->
                 Row(Modifier.fillMaxWidth().clickable { onPick(value) }.heightIn(min = 50.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { RadioButton(value == now, null); Text(label, style = MaterialTheme.typography.bodyLarge) }
             }

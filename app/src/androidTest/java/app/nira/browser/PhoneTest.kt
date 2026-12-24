@@ -1,9 +1,18 @@
 package app.nira.browser
 
+import app.nira.browser.ui.language
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithTag
+import android.content.ComponentName
 import android.content.Intent
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import app.nira.browser.data.Playlists
+import app.nira.browser.data.Repeat
 import android.media.AudioManager
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
@@ -62,7 +71,7 @@ class PhoneTest {
         ui { state.browser.closeAll(); state.browse() }
     }
 
-    @After fun tearDown() { app.downloads.jobs.value.forEach { app.downloads.remove(it.id, true) }; site.close() }
+    @After fun tearDown() { app.downloads.jobs.value.forEach { app.downloads.remove(it.id, true) }; app.playlists.all.value.forEach { app.playlists.delete(it.id) }; app.settings.repeat = Repeat.ALL; site.close() }
 
     private fun <T> ui(f: () -> T): T = rule.runOnUiThread(f)
 
@@ -265,10 +274,18 @@ class PhoneTest {
         rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("more")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("more").performClick()
         rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("subs")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("th", app.settings.subLang)
+        rule.onNodeWithTag("subLanguage").performScrollTo().performClick()
+        rule.onNode(hasText(language("en")) and isSelectable()).performClick()
+        rule.onNodeWithTag("download").performScrollTo().performClick()
+        until("job") { app.downloads.jobs.value.isNotEmpty() }
+        assertEquals("English in front when chosen", "en", app.downloads.jobs.value.single().subs?.substringBefore(','))
+        app.downloads.jobs.value.forEach { app.downloads.remove(it.id, true) }
         val job = finish(app.downloads.add(m.source, "subs", Kind.VIDEO, height = 360, referer = m.referer, subs = "en,th"))
         val found = tracks(job).map { it.getString("mime") to it.getString("language") }
         assertTrue("$found", found.any { it.first!!.startsWith("video/") } && found.any { it.first!!.startsWith("audio/") })
         assertEquals("$found", listOf("eng"), found.filter { it.first!!.startsWith("text/") || it.first == "application/x-subrip" }.map { it.second })
+        assertEquals("remembers what is really in there", "en", job.subs)
     }
 
     // ---------- Updates ----------
@@ -423,6 +440,69 @@ class PhoneTest {
         Thread.sleep(1500)
         device.pressBack()
         until("back ends a video") { !sound.isMusicActive }
+    }
+
+    // ---------- Playlists ----------
+
+    private fun song(name: String) = finish(app.downloads.add("${site.root}/clip.mp4", name, Kind.AUDIO))
+    private fun appear(tag: String) = rule.waitUntil(10_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    private fun <T> withPlayer(f: (MediaController) -> T): T {
+        val c = ui { MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync() }.get(10, TimeUnit.SECONDS)
+        try { return f(c) } finally { ui { c.stop(); c.clearMediaItems(); c.release() } }
+    }
+
+    /** Made by hand, played, left with the Home button and the screen off: the six second songs come round again. */
+    @Test fun playlistGoesRoundInTheBackground() {
+        val one = song("one"); val two = song("two")
+        ui { state.go(Place.DOWNLOADS) }
+        appear("playlists"); rule.onNodeWithTag("playlists").performScrollTo().performClick()
+        appear("newPlaylist"); rule.onNodeWithTag("newPlaylist").performClick()
+        appear("playlistName"); rule.onNodeWithTag("playlistName").performTextReplacement("Mine")
+        rule.onNodeWithTag("playlistCreate").performClick()
+        appear("playlist")
+        val list = app.playlists.all.value.single()
+        app.playlists.add(list.id, one.id); app.playlists.add(list.id, two.id); app.playlists.add(list.id, one.id)
+        assertEquals(listOf(one.id, two.id), app.playlists.all.value.single().jobs)
+        app.playlists.move(list.id, two.id, -1)
+        assertEquals("kept", listOf(two.id, one.id), Playlists(app.db).all.value.single().jobs)
+        rule.onNodeWithTag("playlist").performClick()
+        appear("playAll"); rule.onNodeWithTag("playAll").performClick()
+        until("sound") { PlaybackService.running && sound.isMusicActive }
+        withPlayer { p ->
+            val heard = mutableListOf<String>()
+            try {
+                device.pressHome(); Thread.sleep(500); device.sleep()
+                val end = System.currentTimeMillis() + 30_000
+                while (heard.size < 4 && System.currentTimeMillis() < end) {
+                    val now = ui { p.currentMediaItem?.mediaId.orEmpty() }
+                    if (heard.lastOrNull() != now) heard += now
+                    Thread.sleep(300)
+                }
+                assertEquals(listOf(two.uri, one.uri, two.uri, one.uri), heard)
+                assertTrue(sound.isMusicActive)
+            } finally { device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard") }
+        }
+        app.downloads.remove(one.id, true)
+        assertEquals("a deleted song leaves its lists", listOf(two.id), app.playlists.all.value.single().jobs)
+    }
+
+    @Test fun playlistRepeatsOneSongAndPassesAMissingFile() {
+        val jobs = listOf(song("one"), song("gone"), song("three"))
+        app.contentResolver.delete(Uri.parse(jobs[1].uri), null, null)
+        app.settings.repeat = Repeat.ONE
+        ui { PlayerActivity.playAll(rule.activity, jobs, 0, false) }
+        until("sound") { PlaybackService.running && sound.isMusicActive }
+        withPlayer { p ->
+            Thread.sleep(8500)
+            assertEquals("the same song again", jobs[0].uri, ui { p.currentMediaItem?.mediaId }); assertTrue(ui { p.isPlaying })
+            ui { p.seekToNextMediaItem() }
+            until("over the missing one", 10) { p.currentMediaItem?.mediaId == jobs[2].uri && p.isPlaying }
+            // A single file afterwards ends by itself, and the choice for the lists stays.
+            ui { PlayerActivity.play(rule.activity, jobs[0]) }
+            until("one file", 10) { p.mediaItemCount == 1 && p.repeatMode == androidx.media3.common.Player.REPEAT_MODE_OFF }
+            Thread.sleep(500)
+            assertEquals(Repeat.ONE, app.settings.repeat)
+        }
     }
 
     @Test fun savesSoundWithOneTap() {

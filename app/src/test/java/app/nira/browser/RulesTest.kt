@@ -161,6 +161,18 @@ class RulesTest {
         assertEquals("de", pick(o("de fr")))
         assertNull(pick(o("live_chat")))
         assertNull(pick(JSONObject()))
+        // Another language, chosen for one video.
+        fun other(o: JSONObject, lang: String) = SubtitlePicker.pack(SubtitlePicker.pick(SubtitlePicker.all(o), o.optString("language").ifEmpty { null }, lang))
+        assertEquals("en,th", other(o("en th", "", "th"), "en"))
+        assertEquals("auto:ko,en", other(o("en", "th ko"), "ko"))
+        assertEquals("zh-Hans", other(o("th zh-Hans zh-Hant"), "zh-Hans"))
+        assertEquals("ko", SubtitlePicker.first("auto:ko,en"))
+        assertEquals("th", SubtitlePicker.first("th-orig"))
+        assertNull(SubtitlePicker.first(null))
+        assertEquals("th,en", SubtitlePicker.arrived("auto:th,en", listOf("eng", "tha")))
+        assertEquals("en", SubtitlePicker.arrived("auto:th,en", listOf("eng")))
+        assertEquals("pt-BR", SubtitlePicker.arrived("pt-BR,en", listOf("por")))
+        assertNull(SubtitlePicker.arrived("auto:th", emptyList()))
     }
 
     @Test fun explainsFailures() {

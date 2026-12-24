@@ -50,6 +50,9 @@ data class MediaInfo(
     val live: Boolean,
     val referer: String? = null,
     val subs: List<Subtitle> = emptyList(),
+    /** Every language there is, to choose another from. */
+    val allSubs: List<Subtitle> = emptyList(),
+    val spoken: String? = null,
 )
 
 /** Turns yt-dlp's long format table into the few choices a person cares about. */
@@ -95,6 +98,8 @@ object FormatPicker {
             live = o.optBoolean("is_live"),
             referer = referer,
             subs = SubtitlePicker.pick(o, first),
+            allSubs = SubtitlePicker.all(o),
+            spoken = o.str("language")?.substringBefore('-'),
         )
     }
 
@@ -130,31 +135,50 @@ object FormatPicker {
 
 /** A video can come with a hundred languages. Take the few this person is likely to read. */
 object SubtitlePicker {
-    /** The language to get and to show whenever a video has it, whatever language the phone is in. */
+    /** The language to get and to show whenever a video has it, whatever language the phone is in, until another is chosen in the settings. */
     const val FIRST = "th"
     private val NOT_TEXT = setOf("live_chat", "danmaku", "comments", "rechat")
 
-    fun pick(o: JSONObject, first: String): List<Subtitle> {
+    /** Everything a video has. A language written by its maker hides the machine's version of it. */
+    fun all(o: JSONObject): List<Subtitle> {
         val made = languages(o, "subtitles")
-        val machine = languages(o, "automatic_captions")
-        val spoken = o.str("language")?.base()
-        val mine = listOfNotNull(first, "en", spoken).distinct().mapNotNull { made.best(it) }
+        return made.map { Subtitle(it, false) } + languages(o, "automatic_captions").filter { it !in made }.map { Subtitle(it, true) }
+    }
+
+    fun pick(o: JSONObject, first: String) = pick(all(o), o.str("language")?.base(), first)
+
+    /** @param first the language to put in front; the original comes along in case a site refuses to hand out a translation. */
+    fun pick(all: List<Subtitle>, spoken: String?, first: String): List<Subtitle> {
+        val (byMachine, byMaker) = all.partition { it.auto }
+        val made = byMaker.map { it.lang }
+        val machine = byMachine.map { it.lang }
+        val mine = listOfNotNull(first, "en", spoken).distinct().mapNotNull { made.best(it) }.distinct()
         // A language we can't guess is still better than nothing.
         val chosen = mine.ifEmpty { made.take(1) }.map { Subtitle(it, false) }
         val auto = when {
-            chosen.any { it.lang.base() == first } -> emptyList()
+            chosen.any { it.lang.base() == first.base() } -> emptyList()
             // What was really said, then its translation, which sites often refuse to hand out.
             chosen.isEmpty() -> listOfNotNull(machine.firstOrNull { it.endsWith("-orig") } ?: spoken?.let { machine.best(it) }, machine.best(first))
             else -> listOfNotNull(machine.best(first))
         }
         // Other players show the first one in the file.
-        return (chosen + auto.distinctBy { it.base() }.map { Subtitle(it, true) }).sortedBy { it.lang.base() != first }
+        return (chosen + auto.distinctBy { it.base() }.map { Subtitle(it, true) }).sortedBy { it.lang.base() != first.base() }
+    }
+
+    /** The language a job was asked to put first. */
+    fun first(pack: String?) = pack?.removePrefix("auto:")?.substringBefore(',')?.base()
+
+    /** What is left of [pack] after saving, in the same order. @param found the languages in the file, as "tha" or "th" */
+    fun arrived(pack: String, found: List<String>): String? {
+        fun String.long() = runCatching { java.util.Locale(base()).isO3Language }.getOrNull()?.ifEmpty { null } ?: base()
+        val there = found.map { it.long() }.toSet()
+        return pack.removePrefix("auto:").split(',').filter { it.long() in there }.ifEmpty { found }.joinToString(",").ifEmpty { null }
     }
 
     fun pack(subs: List<Subtitle>): String? = if (subs.isEmpty()) null else (if (subs.any { it.auto }) "auto:" else "") + subs.joinToString(",") { it.lang }
 
     private fun languages(o: JSONObject, key: String) = o.optJSONObject(key)?.let { all -> all.keys().asSequence().filter { it !in NOT_TEXT && (all.optJSONArray(it)?.length() ?: 0) > 0 }.toList() }.orEmpty()
-    private fun List<String>.best(lang: String) = firstOrNull { it == lang } ?: firstOrNull { it.base() == lang }
+    private fun List<String>.best(lang: String) = firstOrNull { it == lang } ?: firstOrNull { it.base() == lang.base() }
     private fun String.base() = substringBefore('-').substringBefore('_').lowercase()
 }
 

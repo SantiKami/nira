@@ -45,7 +45,7 @@ class MediaTool(private val context: Context) {
 
     fun look(url: String, referer: String?): List<MediaInfo> {
         // Asked about this one a moment ago?
-        known(url).takeIf { it.exists() && fresh(it) }?.let { f -> runCatching { FormatPicker.parse(JSONObject(f.readText()), url, referer) }.getOrNull()?.ifEmpty { null }?.let { return it } }
+        known(url).takeIf { it.exists() && fresh(it) }?.let { f -> runCatching { FormatPicker.parse(JSONObject(f.readText()), url, referer, context.nira.settings.subLang) }.getOrNull()?.ifEmpty { null }?.let { return it } }
         return withFreshTool { ask(url, referer) }
     }
 
@@ -74,7 +74,7 @@ class MediaTool(private val context: Context) {
             // Some sites only hand over the address of a stream; its qualities are one step further.
             val stream = json.str("url")?.takeIf { !json.has("formats") && json.str("ext") in setOf("mpd", "m3u8") && it != url }
             if (stream != null) look(stream, url).map { it.copy(title = json.str("title") ?: it.title, by = json.str("uploader"), thumb = json.str("thumbnail")) }
-            else FormatPicker.parse(json, url, referer).ifEmpty { error("no media") }.also { if (!json.has("entries")) known(url).writeText(text) }
+            else FormatPicker.parse(json, url, referer, context.nira.settings.subLang).ifEmpty { error("no media") }.also { if (!json.has("entries")) known(url).writeText(text) }
         }
     }
 

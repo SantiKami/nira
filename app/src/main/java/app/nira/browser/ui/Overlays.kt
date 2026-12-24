@@ -1,5 +1,6 @@
 package app.nira.browser.ui
 
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -92,6 +93,7 @@ import app.nira.browser.R
 import app.nira.browser.data.Page
 import app.nira.browser.download.Kind
 import app.nira.browser.download.MediaInfo
+import app.nira.browser.download.Subtitle
 import app.nira.browser.download.SubtitlePicker
 import app.nira.browser.web.UrlTools
 import kotlinx.coroutines.Dispatchers
@@ -295,8 +297,12 @@ private fun Choose(m: MediaInfo, settings: app.nira.browser.data.Settings, onSav
     var audio by remember(m) { mutableStateOf("m4a") }
     // One tap is enough for nearly everyone; the rest stays out of the way until asked for.
     var more by remember(m) { mutableStateOf(false) }
+    var subs by remember(m) { mutableStateOf(m.subs) }
+    var choosing by remember(m) { mutableStateOf(false) }
+    val auto = stringResource(R.string.subs_auto)
+    fun name(s: Subtitle) = language(s.lang) + if (s.auto) " ($auto)" else ""
     val save = { what: Kind ->
-        if (what == Kind.VIDEO) onSave(m, what, video?.height ?: 0, audio, video?.bytes ?: 0, SubtitlePicker.pack(m.subs).takeIf { settings.saveSubs }) else onSave(m, what, 0, audio, m.audioBytes, null)
+        if (what == Kind.VIDEO) onSave(m, what, video?.height ?: 0, audio, video?.bytes ?: 0, SubtitlePicker.pack(subs).takeIf { settings.saveSubs }) else onSave(m, what, 0, audio, m.audioBytes, null)
     }
 
     Column(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(14.dp)) {
@@ -312,7 +318,11 @@ private fun Choose(m: MediaInfo, settings: app.nira.browser.data.Settings, onSav
         }
         if (m.live) { Text(stringResource(R.string.live_now), style = MaterialTheme.typography.bodyLarge); return@Column }
         if (!more) {
-            if (m.videos.isNotEmpty()) BigButton(Icons.Rounded.Download, R.string.save_video, listOfNotNull(video?.label?.takeIf { it > 0 }?.let { "${it}p" }, sizeText(video?.bytes ?: 0)).joinToString(" · "), true, "download") { save(Kind.VIDEO) }
+            if (m.videos.isNotEmpty()) BigButton(Icons.Rounded.Download, R.string.save_video, listOfNotNull(video?.label?.takeIf { it > 0 }?.let { "${it}p" }, sizeText(video?.bytes ?: 0), subs.firstOrNull()?.takeIf { settings.saveSubs }?.let { s ->
+                // YouTube often refuses its own translations; then the next one is what you get.
+                val other = subs.getOrNull(1)?.takeIf { s.auto }
+                if (other == null) stringResource(R.string.subs_in, language(s.lang)) else stringResource(R.string.subs_or, language(s.lang), language(other.lang))
+            }).joinToString(" · "), true, "download") { save(Kind.VIDEO) }
             if (m.hasAudio) BigButton(Icons.Rounded.MusicNote, R.string.save_audio, sizeText(m.audioBytes), m.videos.isEmpty(), "downloadAudio") { save(Kind.AUDIO) }
             TextButton({ more = true }, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp).testTag("more")) { Text(stringResource(R.string.more_choices)) }
             Text(stringResource(R.string.rights_note), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -332,8 +342,6 @@ private fun Choose(m: MediaInfo, settings: app.nira.browser.data.Settings, onSav
             }
         }
         if (kind == Kind.VIDEO && m.subs.isNotEmpty()) {
-            val auto = stringResource(R.string.subs_auto)
-            val names = m.subs.joinToString(", ") { s -> java.util.Locale.forLanguageTag(s.lang.removeSuffix("-orig")).displayName + if (s.auto) " ($auto)" else "" }
             Row(
                 Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).toggleable(settings.saveSubs, role = Role.Switch) { settings.saveSubs = it }.heightIn(min = 56.dp).testTag("subs"),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
@@ -341,9 +349,21 @@ private fun Choose(m: MediaInfo, settings: app.nira.browser.data.Settings, onSav
                 Icon(Icons.Rounded.Subtitles, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.subs), style = MaterialTheme.typography.bodyLarge)
-                    Text(names, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(subs.joinToString(", ") { name(it) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(settings.saveSubs, null)
+            }
+            if (settings.saveSubs && m.allSubs.size > 1) TextButton({ choosing = true }, Modifier.heightIn(min = 48.dp).testTag("subLanguage")) { Text(stringResource(R.string.subs_other)) }
+            if (choosing) {
+                // By name, as one language can come in several spellings; the likely ones on top.
+                val all = remember(m) { m.allSubs.distinctBy { language(it.lang) }.sortedWith(compareBy({ s -> listOf(settings.subLang, "en", m.spoken).indexOf(s.lang.substringBefore('-')).let { if (it < 0) 9 else it } }, { it.auto }, { language(it.lang) })) }
+                AlertDialog({ choosing = false }, title = { Text(stringResource(R.string.subs_other), style = MaterialTheme.typography.titleLarge) },
+                    confirmButton = { TextButton({ choosing = false }) { Text(stringResource(R.string.cancel)) } },
+                    text = {
+                        LazyColumn(Modifier.testTag("languages")) {
+                            items(all) { s -> Option(name(s), null, language(s.lang) == subs.firstOrNull()?.let { language(it.lang) }) { subs = SubtitlePicker.pick(m.allSubs, m.spoken, s.lang); choosing = false } }
+                        }
+                    })
             }
         }
         val label = if (kind == Kind.VIDEO) video?.label?.takeIf { it > 0 }?.let { "${it}p" } else audio.uppercase()
@@ -358,6 +378,9 @@ private fun Choose(m: MediaInfo, settings: app.nira.browser.data.Settings, onSav
         Text(stringResource(R.string.rights_note), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+/** A language's name in the language of the phone. */
+fun language(tag: String): String = java.util.Locale.forLanguageTag(tag.removeSuffix("-orig")).let { l -> l.getDisplayName().takeIf { l.language.isNotEmpty() && l.variant.isEmpty() } ?: java.util.Locale(tag.substringBefore('-')).displayName }
 
 @Composable
 private fun BigButton(icon: androidx.compose.ui.graphics.vector.ImageVector, text: Int, note: String, main: Boolean, tag: String, onClick: () -> Unit) = Button(

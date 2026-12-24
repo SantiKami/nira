@@ -51,6 +51,7 @@ class Downloads(private val context: Context, private val db: Db) {
         val job = get(id) ?: return
         list.update { all -> all.filterNot { it.id == id } }
         db.deleteJob(id)
+        context.nira.playlists.refresh()
         context.nira.media.stop(id)
         dir(id).deleteRecursively()
         if (withFile) job.uri?.let { runCatching { context.contentResolver.delete(Uri.parse(it), null, null) } }

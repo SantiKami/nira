@@ -9,12 +9,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebStorage
-import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -42,7 +42,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -50,6 +49,7 @@ import app.nira.browser.download.DownloadService
 import app.nira.browser.download.Kind
 import app.nira.browser.download.MediaInfo
 import app.nira.browser.play.PagePlayService
+import app.nira.browser.ui.AboutScreen
 import app.nira.browser.ui.AppState
 import app.nira.browser.ui.dropPictures
 import app.nira.browser.ui.Ask
@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity(), Tab.Host {
     override val activity get() = this
 
     private var fullView by mutableStateOf<View?>(null)
+    val isFull get() = fullView != null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var fileDone: ValueCallback<Array<Uri>>? = null
 
@@ -104,7 +105,7 @@ class MainActivity : ComponentActivity(), Tab.Host {
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { UrlTools.isWeb(it) }?.let { state.browse(); state.browser.add(it) }
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { UrlTools.firstLink(it) }?.let { state.lookFor(it) } ?: state.say(R.string.paste_none)
             SHOW_DOWNLOADS -> state.go(Place.DOWNLOADS)
-            SHOW_SETTINGS -> state.go(Place.SETTINGS)
+            SHOW_ABOUT -> state.go(Place.ABOUT)
         }
     }
 
@@ -155,15 +156,13 @@ class MainActivity : ComponentActivity(), Tab.Host {
                         Place.TABS -> TabsScreen(state)
                         Place.DOWNLOADS -> DownloadsScreen(state)
                         Place.LIBRARY -> LibraryScreen(state)
-                        Place.SETTINGS -> SettingsScreen(state, ::askDefaultBrowser, ::updateApp) { clearData(); state.browser.closeAll(); state.say(R.string.cleared) }
+                        Place.SETTINGS -> SettingsScreen(state, ::askDefaultBrowser) { clearData(); state.browser.closeAll(); state.say(R.string.cleared) }
+                        Place.ABOUT -> AboutScreen(state, ::updateApp)
                     }
                     Sheets(state, ::save, ::share)
                     Questions()
                     SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 72.dp))
-                    fullView?.let { v ->
-                        BackHandler { fullCallback?.onCustomViewHidden(); fullscreen(null, null) }
-                        AndroidView({ FrameLayout(it).apply { setBackgroundColor(android.graphics.Color.BLACK); addView(v) } }, Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
-                    }
+                    BackHandler(isFull) { fullCallback?.onCustomViewHidden(); fullscreen(null, null) }
                 }
             }
         }
@@ -259,6 +258,10 @@ class MainActivity : ComponentActivity(), Tab.Host {
     }
 
     override fun fullscreen(view: View?, callback: WebChromeClient.CustomViewCallback?) {
+        // On screen at once, not with the next frame: until then the page would think it is hidden, and may pause.
+        val screen = findViewById<ViewGroup>(android.R.id.content)
+        fullView?.let(screen::removeView)
+        view?.let { screen.addView(it, ViewGroup.LayoutParams(-1, -1)) }
         fullView = view
         fullCallback = callback
         val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -276,6 +279,6 @@ class MainActivity : ComponentActivity(), Tab.Host {
 
     companion object {
         const val SHOW_DOWNLOADS = "app.nira.browser.SHOW_DOWNLOADS"
-        const val SHOW_SETTINGS = "app.nira.browser.SHOW_SETTINGS"
+        const val SHOW_ABOUT = "app.nira.browser.SHOW_ABOUT"
     }
 }

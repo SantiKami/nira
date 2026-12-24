@@ -51,14 +51,26 @@ class MediaTool(private val context: Context) {
 
     private fun ask(url: String, referer: String?): List<MediaInfo> {
         prepare()
+        if (UrlTools.isYouTube(url)) {
+            // Working out YouTube's scrambled addresses takes most of the waiting, and there is usually a way without.
+            // yt-dlp picks that way itself, so it stays up to date. No good this time? Then the long way, as before.
+            val quick = runCatching { ask(url, referer, quick = true) }.onFailure { android.util.Log.i("Nira", "quick look: ${it.message?.take(300)}") }
+            quick.getOrNull()?.let { return it }
+            if (Trouble.from(quick.exceptionOrNull()?.message) in setOf(Trouble.GONE, Trouble.REGION, Trouble.PROTECTED, Trouble.LIVE)) quick.getOrThrow()
+        }
+        return ask(url, referer, quick = false)
+    }
+
+    private fun ask(url: String, referer: String?, quick: Boolean): List<MediaInfo> {
         return withCookies(url) { cookies ->
             // Big sites have many addresses and some don't answer; someone is waiting, so move on to the next one soon.
-            val request = request(url, referer, cookies, patience = 8)
+            val request = request(url, referer, cookies, patience = if (quick) 4 else 8, quick)
                 .addOption("--dump-single-json").addOption("--no-playlist").addOption("--playlist-items", "1:30")
             val out = YoutubeDL.execute(request, "look-" + UUID.randomUUID()).out
             val start = out.indexOf('{').also { check(it >= 0) { "no media" } }
             val text = out.substring(start)
             val json = JSONObject(text)
+            check(!quick || FormatPicker.complete(json)) { "only a part of the formats" }
             // Some sites only hand over the address of a stream; its qualities are one step further.
             val stream = json.str("url")?.takeIf { !json.has("formats") && json.str("ext") in setOf("mpd", "m3u8") && it != url }
             if (stream != null) look(stream, url).map { it.copy(title = json.str("title") ?: it.title, by = json.str("uploader"), thumb = json.str("thumbnail")) }
@@ -148,7 +160,15 @@ class MediaTool(private val context: Context) {
     private fun runs() = runCatching { YoutubeDL.execute(YoutubeDLRequest(emptyList<String>()).addOption("--version"), "check-" + UUID.randomUUID()).out.isNotBlank() }
         .onFailure { android.util.Log.w("Nira", "this yt-dlp doesn't run here", it) }.getOrDefault(false)
 
-    private fun request(url: String?, referer: String?, cookies: File?, patience: Int = 20) = YoutubeDLRequest(listOfNotNull(url)).apply {
+    /** Some home connections lose many IPv4 calls to YouTube and none over IPv6. Costs a few hundredths of a second to find out. */
+    private fun newRoadWorks() = runCatching {
+        val a = java.net.InetAddress.getAllByName("www.youtube.com").first { it is java.net.Inet6Address }
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress(a, 443), 700) }
+    }.isSuccess
+
+    /** @param quick without running the site's own code. The library always asks for that, and only a word after its own can take it back. */
+    private fun request(url: String?, referer: String?, cookies: File?, patience: Int = 20, quick: Boolean = false) = YoutubeDLRequest(listOfNotNull("--no-js-runtimes".takeIf { quick }, url)).apply {
+        if (quick && newRoadWorks()) addOption("--force-ipv6")
         addOption("--no-warnings"); addOption("--socket-timeout", patience); addOption("--extractor-retries", 5); addOption("--ignore-config")
         referer?.let { addOption("--referer", it) }
         cookies?.let { addOption("--cookies", it.path) }

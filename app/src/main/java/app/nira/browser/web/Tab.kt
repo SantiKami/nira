@@ -22,6 +22,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.runtime.getValue
@@ -139,7 +140,11 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
     private val inFront get() = host.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
     /** Tells the page it is out of sight, after having kept that from it. */
-    fun rest() { (web as? PageView)?.hide() }
+    fun rest() { full?.hide() ?: (web as? PageView)?.hide() }
+
+    /** The page's fullscreen video while it is on the screen. It then gets the news about the window instead of the page. */
+    private var full: FullView? = null
+        get() = field?.takeIf { it.isAttachedToWindow }
 
     /**
      * Pages stop their sound when they learn they are hidden. If one is playing when the app is left,
@@ -147,17 +152,33 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
      */
     private inner class PageView(context: Context) : WebView(context) {
         override fun onWindowVisibilityChanged(visibility: Int) {
-            // Android hides the window a moment before it says that the activity stopped.
-            val left = visibility != VISIBLE && !inFront
-            if (!left || web !== this || !this@Tab.settings.playOn) return super.onWindowVisibilityChanged(visibility)
-            askPlaying { playing ->
-                // Back already? Then there is nothing to do.
-                if (inFront || web !== this) return@askPlaying
-                if (playing) PagePlayService.keep(host.activity, this@Tab) else hide()
-            }
+            if (web === this && full == null && leaving(visibility)) stayOrHide(this, ::hide) else super.onWindowVisibilityChanged(visibility)
         }
 
+        /** Asked when a video leaves fullscreen, which can happen while the app is away: the page still isn't told. */
+        override fun getWindowVisibility() = if (PagePlayService.tab === this@Tab) VISIBLE else super.getWindowVisibility()
+
         fun hide() { if (!inFront) super.onWindowVisibilityChanged(GONE) }
+    }
+
+    /** Around a fullscreen video, with the same rule. */
+    private inner class FullView(private val page: WebView, video: View) : FrameLayout(host.activity) {
+        init { setBackgroundColor(android.graphics.Color.BLACK); addView(video) }
+
+        override fun dispatchWindowVisibilityChanged(visibility: Int) {
+            if (web === page && leaving(visibility)) stayOrHide(page, ::hide) else super.dispatchWindowVisibilityChanged(visibility)
+        }
+
+        fun hide() { if (!inFront) super.dispatchWindowVisibilityChanged(GONE) }
+    }
+
+    /** Android hides the window a moment before it says that the activity stopped. */
+    private fun leaving(visibility: Int) = visibility != View.VISIBLE && !inFront && settings.playOn
+
+    private fun stayOrHide(page: WebView, hide: () -> Unit) = askPlaying { playing ->
+        // Back already? Then there is nothing to do.
+        if (inFront || web !== page) return@askPlaying
+        if (playing) PagePlayService.keep(host.activity, this) else hide()
     }
 
     fun acceptHttp() { allowHttp += UrlTools.host(url); val plain = "http://" + url.substringAfter("://"); begin(plain); view().loadUrl(plain) }
@@ -172,6 +193,8 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     private fun drop() {
         if (PagePlayService.tab === this) PagePlayService.letGo(host.activity)
+        if (full != null) host.fullscreen(null, null)
+        full = null
         web?.run { stopLoading(); (parent as? ViewGroup)?.removeView(this); destroy() }
         web = null
         startScript = null
@@ -380,8 +403,12 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
         }
 
         override fun onCloseWindow(window: WebView) = host.close(this@Tab)
-        override fun onShowCustomView(view: View, callback: CustomViewCallback) = host.fullscreen(view, callback)
-        override fun onHideCustomView() = host.fullscreen(null, null)
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            val around = FullView(web ?: return callback.onCustomViewHidden(), view)
+            full = around
+            host.fullscreen(around, callback)
+        }
+        override fun onHideCustomView() { full = null; host.fullscreen(null, null) }
         override fun onShowFileChooser(w: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams) = host.pickFiles(params, done)
 
         // This app holds no camera, microphone or location access, so there is nothing to grant.

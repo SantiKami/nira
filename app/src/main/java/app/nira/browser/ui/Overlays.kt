@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subtitles
@@ -251,6 +252,7 @@ private fun MenuSheet(state: AppState, onShare: (String) -> Unit) {
         Row1(Icons.Rounded.Computer, stringResource(R.string.desktop_site), onClick = { tab.showDesktop(!tab.desktop); close() }) { Switch(tab.desktop, null) }
     }
     Row1(Icons.Rounded.Settings, stringResource(R.string.settings), onClick = { state.go(Place.SETTINGS) })
+    Row1(Icons.Rounded.Info, stringResource(R.string.s_about), Modifier.testTag("about"), note = updateStatus(state), onClick = { state.go(Place.ABOUT) })
 }
 
 @Composable

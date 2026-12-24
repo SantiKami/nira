@@ -185,4 +185,12 @@ class RulesTest {
         assertTrue(FileNames.clean("ก".repeat(300)).toByteArray().size <= 180)
         assertNotNull(FileNames.clean("😀".repeat(100)))
     }
+
+    @Test fun quickLookOnlyForYouTubeAndOnlyWhenComplete() {
+        for (u in listOf("https://m.youtube.com/watch?v=x", "https://www.youtube.com/shorts/x", "https://youtu.be/x")) assertTrue(u, UrlTools.isYouTube(u))
+        for (u in listOf("https://notyoutube.com/", "https://youtube.com.evil.com/", "https://example.com/youtube.com")) assertFalse(u, UrlTools.isYouTube(u))
+        val both = """{"vcodec":"avc1","acodec":"mp4a","height":360}"""
+        assertFalse(FormatPicker.complete(JSONObject("""{"formats":[$both]}""")))
+        assertTrue(FormatPicker.complete(JSONObject("""{"formats":[$both,{"vcodec":"none","acodec":"opus"}]}""")))
+    }
 }

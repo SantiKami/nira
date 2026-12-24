@@ -1,5 +1,7 @@
 package app.nira.browser
 
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithTag
 import android.content.Intent
 import android.media.AudioManager
@@ -302,6 +304,26 @@ class PhoneTest {
         assertEquals(0, rule.onAllNodesWithTag("allowUpdates").fetchSemanticsNodes().size)
     }
 
+    @Test fun aboutTellsTheVersionAndWhetherItIsTheNewest() {
+        app.settings.appFound = ""
+        app.settings.appCheckedAt = 0
+        ui { state.go(Place.ABOUT) }
+        rule.onNodeWithTag("version", useUnmergedTree = true).assertTextContains(BuildConfig.VERSION_NAME, substring = true)
+        rule.onNodeWithTag("updateStatus", useUnmergedTree = true).assertTextEquals(app.getString(R.string.a_never))
+        // Nothing newer than this one.
+        site.pages["/nira.json"] = """{"versionCode":1,"versionName":"0.1","apk":{}}"""
+        assertNull(AppUpdate(app, "${site.root}/nira.json").check())
+        rule.waitForIdle()
+        rule.onNodeWithTag("updateStatus", useUnmergedTree = true).assertTextEquals(app.getString(R.string.up_to_date))
+        // Found earlier, not installed yet. And no longer news once that version is the one running.
+        app.settings.appFound = "99999 9.9"
+        rule.waitForIdle()
+        rule.onNodeWithTag("updateStatus", useUnmergedTree = true).assertTextEquals(app.getString(R.string.update_ready, "9.9"))
+        app.settings.appFound = "${BuildConfig.VERSION_CODE} ${BuildConfig.VERSION_NAME}"
+        rule.waitForIdle()
+        rule.onNodeWithTag("updateStatus", useUnmergedTree = true).assertTextEquals(app.getString(R.string.up_to_date))
+    }
+
     @Test fun refusesAnUpdateThatIsNotOurs() {
         val me = InstrumentationRegistry.getInstrumentation().context.packageCodePath // signed by us, but another app
         val apk = java.io.File(me).readBytes()
@@ -349,6 +371,36 @@ class PhoneTest {
         val paused = CompletableFuture<String>()
         page.post { page.evaluateJavascript("document.querySelector('video').paused") { paused.complete(it) } }
         assertEquals("plays on in front", "false", paused.get(10, TimeUnit.SECONDS))
+    }
+
+    @Test fun fullscreenPageKeepsPlayingInTheBackground() {
+        // Like YouTube: the page pauses by itself as soon as it learns that it is hidden.
+        open("/full", "<div id=box><video src='/clip.mp4' loop playsinline></video></div><script>window.log=[];var V=document.querySelector('video');['play','pause','playing'].forEach(function(n){V.addEventListener(n,function(){log.push(n+Math.round(performance.now()))})});document.addEventListener('fullscreenchange',function(){log.push('full'+!!document.fullscreenElement+Math.round(performance.now()))});document.addEventListener('visibilitychange',function(){log.push(document.visibilityState+Math.round(performance.now()));if(document.hidden)document.querySelector('video').pause()})</script>" +
+            "<div onclick=\"document.querySelector('video').play();document.querySelector('#box').requestFullscreen()\" $everywhere>play</div>")
+        tapPage()
+        until("fullscreen") { rule.activity.isFull }; Thread.sleep(2000)
+        assertTrue("playing " + js("log.join()"), time > 0.3)
+        device.pressHome(); Thread.sleep(3000)
+        assertEquals("the page isn't told " + js("log.join()"), "visible", js("document.visibilityState"))
+        assertNotNull("kept", PagePlayService.tab)
+        val before = time; Thread.sleep(2000)
+        assertTrue("still running", time != before && js("document.querySelector('video').paused") == false)
+        // The next video may start outside fullscreen while nobody is looking.
+        js("document.exitFullscreen();1"); Thread.sleep(1500)
+        assertEquals("still not told", "visible", js("document.visibilityState"))
+        assertEquals(false, js("document.querySelector('video').paused"))
+    }
+
+    @Test fun fullscreenPageStopsWhenBackgroundPlayIsOff() {
+        app.settings.playOn = false
+        try {
+            open("/full", "<div id=box><video src='/clip.mp4' loop playsinline></video></div><div onclick=\"document.querySelector('video').play();document.querySelector('#box').requestFullscreen()\" $everywhere>play</div>")
+            tapPage()
+            until("fullscreen") { rule.activity.isFull }; Thread.sleep(1500)
+            device.pressHome(); Thread.sleep(2500)
+            assertNull(PagePlayService.tab)
+            assertEquals("hidden", js("document.visibilityState"))
+        } finally { app.settings.playOn = true }
     }
 
     @Test fun pageStopsWhenBackgroundPlayIsOff() {

@@ -45,12 +45,22 @@ class AppUpdate(private val context: Context, private val address: String = Buil
     private val dir = File(context.filesDir, "update")
     private val file = File(dir, "nira.apk")
 
+    val wrongKind get() = !android.os.Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+
+    /** The name of a version that waits to be installed, also when it was found before the app was last closed. */
+    val waiting: String? get() = ready?.name ?: context.nira.settings.appFound.split(' ', limit = 2).takeIf { it.size == 2 && (it[0].toLongOrNull() ?: 0) > BuildConfig.VERSION_CODE }?.get(1)
+
     /** Blocks. Returns the newer version once its file is here and has passed every check. */
     @Synchronized
     fun check(): Release? {
         if (!possible) return null
         val json = JSONObject(open(address) { it.inputStream.bufferedReader().readText() })
-        val release = Release.parse(json, BuildConfig.VERSION_CODE.toLong(), Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT)
+        // The file for old phones on a new one: Android warns about it and it is slow, so the right file counts as newer.
+        val have = BuildConfig.VERSION_CODE.toLong() - if (wrongKind) 1 else 0
+        val release = Release.parse(json, have, Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT)
+        val settings = context.nira.settings
+        settings.appCheckedAt = System.currentTimeMillis()
+        settings.appFound = release?.run { "$code $name" }.orEmpty()
         if (release == null) { dir.deleteRecursively(); ready = null; return null }
         if (!file.exists() || sha256(file) != release.sha256) {
             dir.mkdirs()

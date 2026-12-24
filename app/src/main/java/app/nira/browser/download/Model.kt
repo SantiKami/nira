@@ -59,6 +59,9 @@ object FormatPicker {
         return entries.objects().take(30).mapNotNull { one(it, it.str("webpage_url") ?: source, referer, first) }.distinctBy { it.source }
     }
 
+    /** YouTube's fallback is one small file with picture and sound together. The real list has sound by itself. */
+    fun complete(o: JSONObject) = o.optJSONArray("formats")?.objects().orEmpty().any { !it.hasVideo() && it.hasAudio() }
+
     private fun one(o: JSONObject, source: String, referer: String?, first: String): MediaInfo? {
         val formats = (o.optJSONArray("formats") ?: JSONArray().put(o)).objects().filterNot { it.optBoolean("has_drm") }
         val seconds = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0 else it.toInt() }

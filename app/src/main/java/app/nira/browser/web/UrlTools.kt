@@ -8,6 +8,8 @@ object UrlTools {
     private val HOST = Regex("^(localhost|[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)+)(:\\d{1,5})?([/?#].*)?$")
 
     /** Lower-case host without "www.", or "" when there is none. */
+    fun isYouTube(url: String) = host(url).let { it == "youtu.be" || it == "youtube.com" || it.endsWith(".youtube.com") }
+
     fun host(url: String): String {
         val rest = url.substringAfter("://", "")
         if (rest.isEmpty()) return ""

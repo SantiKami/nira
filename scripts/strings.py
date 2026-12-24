@@ -160,7 +160,6 @@ s_exit|Clear when the app closes|ล้างเมื่อปิดแอป
 s_exit_b|When you swipe the app away|เมื่อปัดแอปทิ้ง
 s_about|About|เกี่ยวกับ
 s_default|Make Nira the default browser|ตั้ง Nira เป็นเบราว์เซอร์หลัก
-s_licences|Version %s. Open source: Brave adblock-rust, yt-dlp, FFmpeg, EasyList, uBlock filters.|รุ่น %s ใช้โอเพนซอร์ส: Brave adblock-rust, yt-dlp, FFmpeg, EasyList, uBlock filters
 working|Working…|กำลังทำงาน…
 up_to_date|Already up to date|เป็นรุ่นล่าสุดแล้ว
 updated|Updated|อัปเดตแล้ว
@@ -170,9 +169,19 @@ note_active|Downloads in progress|กำลังดาวน์โหลด
 s_updates|Updates|อัปเดต
 s_auto|Update automatically|อัปเดตอัตโนมัติ
 s_auto_b|Block lists, the video tool and new versions, once a day; less often on mobile data|รายการบล็อก เครื่องมือวิดีโอ และรุ่นใหม่ของแอป วันละครั้ง ถ้าใช้เน็ตมือถือจะห่างขึ้น
-s_app|Check for a new version|ตรวจหารุ่นใหม่ของแอป
-s_version|You have version %s|ใช้รุ่น %s อยู่
 update_ready|Version %s is ready|รุ่น %s พร้อมติดตั้ง
+a_version|Version %s|รุ่น %s
+a_newest|Version %s, the newest|รุ่น %s ล่าสุดแล้ว
+a_never|Not checked for a new version yet|ยังไม่เคยเช็กรุ่นใหม่
+a_checking|Checking…|กำลังเช็ก…
+a_check|Check for a new version|เช็กรุ่นใหม่
+a_install|Update now|อัปเดตเลย
+a_app|New versions of Nira|รุ่นใหม่ของ Nira
+a_checked|Last checked %s|เช็กล่าสุด %s
+a_auto_on|On. New versions install by themselves while you are not using Nira.|เปิดอยู่ รุ่นใหม่จะติดตั้งเองตอนไม่ได้ใช้ Nira
+a_auto_ask|Tap here, then turn on the switch, so that new versions install by themselves|แตะตรงนี้แล้วเปิดสวิตช์ เพื่อให้รุ่นใหม่ติดตั้งเอง
+a_auto_off|Off. Tap to turn on.|ปิดอยู่ แตะเพื่อเปิด
+a_open|Made with open source|ใช้โอเพนซอร์ส
 update_tap|Tap to update. Your tabs and downloads stay.|แตะเพื่ออัปเดต แท็บและไฟล์ยังอยู่ครบ
 update_now|Updating. Nira closes for a moment; open it again after that.|กำลังอัปเดต Nira จะปิดสักครู่ แล้วเปิดใหม่ได้เลย
 note_updates|New versions|รุ่นใหม่ของแอป

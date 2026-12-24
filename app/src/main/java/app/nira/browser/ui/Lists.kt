@@ -1,5 +1,8 @@
 package app.nira.browser.ui
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.Button
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -219,7 +222,7 @@ fun LibraryScreen(state: AppState) = Screen {
 // ---------- Settings ----------
 
 @Composable
-fun SettingsScreen(state: AppState, onDefault: () -> Unit, onUpdate: () -> Unit, onClear: () -> Unit) = Screen {
+fun SettingsScreen(state: AppState, onDefault: () -> Unit, onClear: () -> Unit) = Screen {
     val s = state.app.settings
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf<Int?>(null) }
@@ -255,24 +258,80 @@ fun SettingsScreen(state: AppState, onDefault: () -> Unit, onUpdate: () -> Unit,
         Row1(Icons.Rounded.Sync, stringResource(R.string.s_tool), note = if (busy == 2) stringResource(R.string.working) else stringResource(R.string.s_tool_b, tool), enabled = busy == null, onClick = { run(2) { state.app.media.update() } })
         Section(R.string.s_updates)
         Toggle(Icons.Rounded.Autorenew, R.string.s_auto, R.string.s_auto_b, s.autoUpdate) { s.autoUpdate = it; UpdateJob.schedule(state.app) }
-        val update = state.app.appUpdate
-        if (update.possible) {
-            val new = update.ready
-            val note = if (busy == 3) stringResource(R.string.working) else if (new != null) listOf(stringResource(R.string.update_tap), new.notes).filter { it.isNotEmpty() }.joinToString("\n") else stringResource(R.string.s_version, BuildConfig.VERSION_NAME)
-            Row1(Icons.Rounded.SystemUpdate, if (new != null) stringResource(R.string.update_ready, new.name) else stringResource(R.string.s_app), Modifier.testTag("appUpdate"), note = note, enabled = busy == null, onClick = {
-                if (new != null) onUpdate() else run(3) { update.check() != null }
-            })
-        }
         Section(R.string.s_privacy)
         Row1(Icons.Rounded.CleaningServices, stringResource(R.string.s_clear), note = stringResource(R.string.s_clear_b), onClick = { pick = 3 })
         Toggle(Icons.Rounded.Close, R.string.s_exit, R.string.s_exit_b, s.clearOnExit) { s.clearOnExit = it }
-        Section(R.string.s_about)
-        Row1(Icons.Rounded.Info, stringResource(R.string.app_name), note = stringResource(R.string.s_licences, BuildConfig.VERSION_NAME), enabled = false, onClick = {})
     }
     when (pick) {
         1 -> Choice(R.string.s_search, Search.entries.map { it to it.label }, s.search, { s.search = it; pick = 0 }) { pick = 0 }
         2 -> Choice(R.string.s_theme, ThemeChoice.entries.map { it to stringResource(it.label()) }, s.theme, { s.theme = it; pick = 0 }) { pick = 0 }
         3 -> Ask(stringResource(R.string.s_clear_title), stringResource(R.string.s_clear_body), stringResource(R.string.clear), stringResource(R.string.cancel), { pick = 0; onClear() }, { pick = 0 }, danger = true)
+    }
+}
+
+private fun ago(time: Long) = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+
+/** One line that says how this copy of Nira is doing. */
+@Composable
+fun updateStatus(state: AppState): String {
+    val new = state.app.appUpdate.waiting
+    return when {
+        new != null -> stringResource(R.string.update_ready, new)
+        state.app.settings.appCheckedAt == 0L -> stringResource(R.string.a_version, BuildConfig.VERSION_NAME)
+        else -> stringResource(R.string.a_newest, BuildConfig.VERSION_NAME)
+    }
+}
+
+@Composable
+fun AboutScreen(state: AppState, onInstall: () -> Unit) = Screen {
+    val s = state.app.settings
+    val update = state.app.appUpdate
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var allowed by remember { mutableStateOf(update.allowed) }
+    LifecycleResumeEffect(Unit) { allowed = update.allowed; onPauseOrDispose {} }
+    val tool by produceState("") { value = withContext(Dispatchers.IO) { state.app.media.version() } }
+    val new = update.waiting
+
+    fun check(then: () -> Unit) {
+        if (busy) return
+        busy = true
+        failed = false
+        scope.launch {
+            failed = withContext(Dispatchers.IO) { runCatching { update.check() }.onFailure { android.util.Log.w("Nira", "update", it) }.isFailure }
+            busy = false
+            if (update.ready != null) then()
+        }
+    }
+
+    Bar(stringResource(R.string.s_about), { state.back() })
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.app_name), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineLarge)
+            Text(stringResource(R.string.a_version, BuildConfig.VERSION_NAME), Modifier.testTag("version"), style = MaterialTheme.typography.titleMedium)
+            val status = when {
+                busy -> stringResource(R.string.a_checking)
+                failed -> stringResource(R.string.update_failed)
+                new != null -> stringResource(R.string.update_ready, new)
+                s.appCheckedAt == 0L -> stringResource(R.string.a_never)
+                else -> stringResource(R.string.up_to_date)
+            }
+            Text(status, Modifier.testTag("updateStatus"), if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+            if (update.possible) Button({ if (update.ready != null) onInstall() else check { if (new != null) onInstall() } }, Modifier.padding(top = 8.dp).heightIn(min = 52.dp).testTag("appUpdate"), enabled = !busy) {
+                Text(stringResource(if (new != null) R.string.a_install else R.string.a_check), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        if (s.appCheckedAt > 0) Row1(Icons.Rounded.SystemUpdate, stringResource(R.string.a_app), note = stringResource(R.string.a_checked, ago(s.appCheckedAt)), enabled = false, onClick = {})
+        // Without these two, new versions wait for a tap.
+        val alone = when { !s.autoUpdate -> R.string.a_auto_off; !allowed -> R.string.a_auto_ask; else -> R.string.a_auto_on }
+        Row1(Icons.Rounded.Autorenew, stringResource(R.string.s_auto), note = stringResource(alone), enabled = alone != R.string.a_auto_on, onClick = {
+            if (!s.autoUpdate) { s.autoUpdate = true; UpdateJob.schedule(state.app) }
+            if (!allowed) state.app.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + state.app.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+        Row1(Icons.Rounded.Sync, stringResource(R.string.s_tool), note = listOfNotNull("yt-dlp $tool", s.toolCheckedAt.takeIf { it > 0 }?.let { stringResource(R.string.a_checked, ago(it)) }).joinToString("\n"), enabled = false, onClick = {})
+        Row1(Icons.Rounded.Block, stringResource(R.string.s_lists), note = if (s.shieldsUpdatedAt == 0L) stringResource(R.string.s_lists_never) else stringResource(R.string.s_lists_at, ago(s.shieldsUpdatedAt)), enabled = false, onClick = {})
+        Row1(Icons.Rounded.Info, stringResource(R.string.a_open), note = "Brave adblock-rust, yt-dlp, FFmpeg, EasyList, uBlock filters", enabled = false, onClick = {})
     }
 }
 

@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Place { BROWSE, SEARCH, TABS, DOWNLOADS, LIBRARY, SETTINGS }
+enum class Place { BROWSE, SEARCH, TABS, DOWNLOADS, LIBRARY, SETTINGS, ABOUT }
 enum class Sheet { SHIELDS, MENU, MEDIA }
 
 sealed interface Question {

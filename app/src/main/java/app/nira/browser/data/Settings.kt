@@ -36,6 +36,8 @@ class Settings(context: Context) {
     var shieldsUpdatedAt by long("shieldsUpdatedAt")
     var toolCheckedAt by long("toolCheckedAt")
     var appCheckedAt by long("appCheckedAt")
+    /** A newer version that was found and not installed yet: "code name", or empty. */
+    var appFound by text("appFound", "")
     var openTabs by text("tabs", "")
 
     private var searchName by text("search", Search.BRAVE.name)

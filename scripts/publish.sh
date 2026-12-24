@@ -11,11 +11,12 @@ url=$(sed -n 's/^nira.updateUrl=//p' gradle.properties | tr -d '\r'); repo=$(ech
 gh auth status >/dev/null 2>&1 || { echo "not signed in to GitHub"; exit 1; }
 if gh release view "v$name" -R "$repo" >/dev/null 2>&1; then echo "v$name is already there: raise versionCode and versionName"; exit 1; fi
 gradle.bat -q testDebugUnitTest assembleRelease
-out=app/build/outputs/apk/release; cp $out/app-arm64-v8a-release.apk "release/Nira-$name-arm64.apk"; cp $out/app-armeabi-v7a-release.apk "release/Nira-$name-armv7.apk"
+out=app/build/outputs/apk/release; files=("release/Nira-$name.apk" "release/other-old-32bit-$name.apk" "release/other-emulator-$name.apk")
+cp $out/app-arm64-v8a-release.apk "${files[0]}"; cp $out/app-armeabi-v7a-release.apk "${files[1]}"; cp $out/app-x86_64-release.apk "${files[2]}"
 python scripts/release.py "$code" "$name" "https://github.com/$repo/releases/download/v$name" "$notes"
 # One big piece: GitHub answered 401 when this git sent the source in chunks.
 git -c http.postBuffer=209715200 -c credential.helper= -c credential.helper='!H:/NiraBrowser/tools/gh/bin/gh.exe auth git-credential' push "https://github.com/$repo.git" HEAD:main
-gh release create "v$name" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "Nira $name" --notes "$notes" "release/Nira-$name-arm64.apk" "release/Nira-$name-armv7.apk" release/nira.json
+gh release create "v$name" -R "$repo" --draft --target "$(git rev-parse HEAD)" --title "Nira $name" --notes "$notes"$'\n\n'"ลงบนมือถือ: โหลด **Nira-$name.apk** ไฟล์อื่นไม่ต้องโหลด" "${files[@]}" release/nira.json
 gh release edit "v$name" -R "$repo" --draft=false --latest
 sleep 5; curl -fsSL "$url" | cmp - release/nira.json && echo "published: phones can see $name"
-for a in arm64 armv7; do curl -fsSL "https://github.com/$repo/releases/download/v$name/Nira-$name-$a.apk" | cmp - "release/Nira-$name-$a.apk" && echo "$a file is right"; done
+for f in "${files[@]}"; do curl -fsSL "https://github.com/$repo/releases/download/v$name/${f#release/}" | cmp - "$f" && echo "${f#release/} is right" & done; wait

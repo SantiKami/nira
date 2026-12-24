@@ -64,7 +64,7 @@ class UpdateJob : JobService() {
             val release = context.nira.appUpdate.ready ?: return
             val notes = context.getSystemService(NotificationManager::class.java)
             notes.createNotificationChannel(NotificationChannel("updates", context.getString(R.string.note_updates), NotificationManager.IMPORTANCE_DEFAULT))
-            val open = PendingIntent.getActivity(context, 5, Intent(context, MainActivity::class.java).setAction(MainActivity.SHOW_SETTINGS), PendingIntent.FLAG_IMMUTABLE)
+            val open = PendingIntent.getActivity(context, 5, Intent(context, MainActivity::class.java).setAction(MainActivity.SHOW_ABOUT), PendingIntent.FLAG_IMMUTABLE)
             notes.notify(3, NotificationCompat.Builder(context, "updates").setSmallIcon(R.drawable.ic_notify).setContentTitle(context.getString(R.string.update_ready, release.name))
                 .setContentText(release.notes.ifEmpty { context.getString(R.string.update_tap) }).setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(open).build())
         }
@@ -81,7 +81,7 @@ class UpdateJob : JobService() {
             val lists = part(due(now, app.settings.shieldsUpdatedAt, 3, metered)) { app.shields.update() }
             // Never swap the tool while it is working.
             val tool = part(due(now, app.settings.toolCheckedAt, 2, metered) && app.downloads.jobs.value.none { it.active }) { app.media.update() }
-            val self = part(app.appUpdate.possible && due(now, app.settings.appCheckedAt, 1, metered)) { app.appUpdate.check(); app.settings.appCheckedAt = now }
+            val self = part(app.appUpdate.possible && due(now, app.settings.appCheckedAt, 1, metered)) { app.appUpdate.check() }
             return lists && tool && self
         }
     }

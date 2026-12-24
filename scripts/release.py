@@ -3,8 +3,9 @@ release.py VERSION_CODE VERSION_NAME BASE_URL "what changed"   (BASE_URL is the 
 import hashlib, json, os, sys
 code, name, base, notes = int(sys.argv[1]), sys.argv[2], sys.argv[3].rstrip('/'), sys.argv[4]
 apk = {}
-for abi, short in (('arm64-v8a', 'arm64'), ('armeabi-v7a', 'armv7'), ('x86_64', 'x86_64')):
-    file = f'release/Nira-{name}-{short}.apk'
+# Only the first is for people to pick; the others are for the app and the emulator, and named so that nobody takes them by mistake.
+for abi, short in (('arm64-v8a', f'Nira-{name}'), ('armeabi-v7a', f'other-old-32bit-{name}'), ('x86_64', f'other-emulator-{name}')):
+    file = f'release/{short}.apk'
     if os.path.exists(file):
         data = open(file, 'rb').read()
         apk[abi] = {'url': f'{base}/{os.path.basename(file)}', 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}

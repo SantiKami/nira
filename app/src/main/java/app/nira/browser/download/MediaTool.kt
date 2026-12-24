@@ -8,6 +8,7 @@ import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -90,8 +91,8 @@ class MediaTool(private val context: Context) {
     fun fetch(job: Job, dir: File, onProgress: (Progress?) -> Unit): File {
         dir.mkdirs()
         val info = known(job.source).takeIf { it.exists() && fresh(it) }
-        val quick = info != null && try { prepare(); run(job, dir, info, onProgress); true } catch (e: YoutubeDLException) { info.delete(); false }
-        if (!quick) try { withFreshTool { prepare(); run(job, dir, null, onProgress) } } catch (e: YoutubeDLException) {
+        val quick = info != null && try { prepare(); run(job, dir, withThai(job, dir, info) ?: info, onProgress); true } catch (e: YoutubeDLException) { info.delete(); false }
+        if (!quick) try { withFreshTool { prepare(); run(job, dir, withThai(job, dir, null), onProgress) } } catch (e: YoutubeDLException) {
             // Subtitles that can't be put in are left out.
             if (job.subs == null || !Regex("subtitle|postprocess", RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty())) throw e
             run(job.copy(subs = null), dir, null, onProgress)
@@ -99,6 +100,40 @@ class MediaTool(private val context: Context) {
         return dir.listFiles().orEmpty()
             .filter { it.name.startsWith("media.") && FileNames.mime(it.extension).let { m -> m.startsWith("video/") || m.startsWith("audio/") } && !Regex("\\.f[^.]+\\.\\w+$|\\.temp\\.").containsMatchIn(it.name) }
             .maxByOrNull { it.length() } ?: error("no media file produced")
+    }
+
+    /**
+     * Thai subtitles made here from the English ones, handed to yt-dlp as if the site had them.
+     * @return the description of the video with those in it; null when they aren't needed or can't be made, as nobody should lose a video over them
+     */
+    private fun withThai(job: Job, dir: File, info: File?): File? {
+        val pack = job.subs ?: return null
+        if (!pack.startsWith("auto:") || SubtitlePicker.first(pack) != SubtitlePicker.HERE) return null
+        return try {
+            // Without a description the quick way has just failed, so ask the long way: its addresses are the ones that work.
+            val page = info ?: run { ask(job.source, job.referer, quick = false); known(job.source).takeIf { it.exists() } } ?: return null
+            val o = JSONObject(page.readText())
+            val from = SubtitlePicker.english(o) ?: return null
+            // Kept in the job's folder: a download that goes on later doesn't start over with this.
+            val thai = File(dir, "thai.srt")
+            if (!thai.exists()) {
+                withCookies(job.source) { cookies ->
+                    YoutubeDL.execute(request(null, job.referer, cookies).addOption("--load-info-json", page.path).addOption("--skip-download").addOption("--no-playlist")
+                        .addOption("--write-subs").addOption("--write-auto-subs").addOption("--sub-langs", from).addOption("--sub-format", "srt/vtt/ttml/best").addOption("--convert-subs", "srt")
+                        .addOption("-o", File(dir, "english.%(ext)s").path), job.id)
+                }
+                val english = dir.listFiles().orEmpty().firstOrNull { it.name.startsWith("english.") && it.extension == "srt" } ?: return null
+                val start = System.currentTimeMillis()
+                val cues = SubtitleText.parse(english.readText())
+                if (cues.isEmpty()) return null
+                val text = Translator.start(context).use { t -> SubtitleText.write(SubtitleText.toThai(cues, t::thai)) }
+                File(dir, "thai.part").run { writeText(text); renameTo(thai) }
+                android.util.Log.i("Nira", "translated ${cues.size} lines in ${System.currentTimeMillis() - start} ms")
+            }
+            val made = o.optJSONObject("subtitles") ?: JSONObject().also { o.put("subtitles", it) }
+            made.put(SubtitlePicker.HERE, JSONArray().put(JSONObject().put("ext", "srt").put("data", thai.readText()).put("url", "about:blank")))
+            File(dir, "page.json").apply { writeText(o.toString()) }
+        } catch (e: Exception) { android.util.Log.w("Nira", "no Thai subtitles", e); null } catch (e: LinkageError) { null }
     }
 
     private fun run(job: Job, dir: File, info: File?, onProgress: (Progress?) -> Unit) {

@@ -3,11 +3,16 @@ package app.nira.browser
 import androidx.media3.common.util.RepeatModeUtil
 import androidx.media3.common.Timeline
 import app.nira.browser.data.Repeat
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.util.Rational
@@ -68,6 +73,7 @@ class PlayerActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
         }
         onBackPressedDispatcher.addCallback(this) { leave() }
+        ContextCompat.registerReceiver(this, windowTaps, IntentFilter().apply { addAction(PLAY_PAUSE); addAction(HIDE) }, ContextCompat.RECEIVER_NOT_EXPORTED)
         if (saved == null) wanted = intent
     }
 
@@ -117,6 +123,9 @@ class PlayerActivity : ComponentActivity() {
         override fun onRepeatModeChanged(mode: Int) {
             // A choice made while a list plays is kept for the lists.
             if ((player?.mediaItemCount ?: 0) > 1) nira.settings.repeat = when (mode) { Player.REPEAT_MODE_ALL -> Repeat.ALL; Player.REPEAT_MODE_ONE -> Repeat.ONE; else -> Repeat.OFF }
+        }
+        override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) {
+            if (isInPictureInPictureMode) setPictureInPictureParams(PictureInPictureParams.Builder().setActions(windowButtons()).build())
         }
         override fun onTimelineChanged(timeline: Timeline, reason: Int) = listButtons()
         override fun onMediaMetadataChanged(data: MediaMetadata) { name.text = data.title }
@@ -174,9 +183,33 @@ class PlayerActivity : ComponentActivity() {
         val size = player?.videoSize ?: return
         if (!isFinishing && player?.isPlaying == true && size.width > 0 && size.height > 0) {
             val ratio = Rational(size.width, size.height).let { if (it.toFloat() > 2.39f) Rational(239, 100) else if (it.toFloat() < 0.42f) Rational(100, 238) else it }
-            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ratio).build()) }
+            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ratio).setActions(windowButtons()).build()) }
         }
     }
+
+    /** For the small window. Buttons of our own replace Android's, so play and pause have to be among them. */
+    private fun windowButtons(): List<RemoteAction> {
+        fun button(icon: Int, label: Int, what: String, id: Int) = RemoteAction(Icon.createWithResource(this, icon), getString(label), getString(label),
+            PendingIntent.getBroadcast(this, id, Intent(what).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE))
+        val going = player?.playWhenReady == true
+        return listOfNotNull(
+            button(if (going) R.drawable.ic_pause else R.drawable.ic_play, if (going) R.string.pause else R.string.play, PLAY_PAUSE, 11),
+            // Without background play there would be nothing left after hiding.
+            if (nira.settings.playOn) button(R.drawable.ic_hide, R.string.hide_window, HIDE, 12) else null,
+        )
+    }
+
+    private val windowTaps = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                PLAY_PAUSE -> player?.let { if (it.playWhenReady) it.pause() else it.play() }
+                // The window goes, the sound stays; the notification brings the picture back.
+                HIDE -> { goOn = true; finish() }
+            }
+        }
+    }
+
+    override fun onDestroy() { unregisterReceiver(windowTaps); super.onDestroy() }
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(inPip, config)
@@ -202,6 +235,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val PLAY_PAUSE = "app.nira.browser.PLAY_PAUSE"
+        private const val HIDE = "app.nira.browser.HIDE"
+
         /** @param mix in a random order; [at] is still the first. */
         fun playAll(context: Context, jobs: List<Job>, at: Int, mix: Boolean) {
             val first = jobs.getOrNull(at) ?: return

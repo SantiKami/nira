@@ -32,6 +32,7 @@ import androidx.test.uiautomator.UiDevice
 import app.nira.browser.download.Job
 import app.nira.browser.download.JobState
 import app.nira.browser.download.Kind
+import app.nira.browser.download.SubtitlePicker
 import app.nira.browser.play.PagePlayService
 import app.nira.browser.play.PlaybackService
 import app.nira.browser.ui.Lookup
@@ -288,6 +289,23 @@ class PhoneTest {
         assertEquals("remembers what is really in there", "en", job.subs)
     }
 
+    /** Only English there: the Thai is made on the phone, and put in front. */
+    @Test fun makesThaiSubtitlesFromEnglish() {
+        ui { state.lookFor("${site.root}/hls/english.m3u8") }
+        val m = look().items.single()
+        assertEquals(listOf("th", "en"), m.subs.map { it.lang })
+        val job = finish(app.downloads.add(m.source, "thai", Kind.VIDEO, height = 360, referer = m.referer, subs = SubtitlePicker.pack(m.subs)))
+        assertEquals("th,en", job.subs)
+        val at = tracks(job).indexOfFirst { it.getString("language") == "tha" }
+        val text = MediaExtractor().run {
+            setDataSource(app, Uri.parse(job.uri), null); selectTrack(at)
+            val b = java.nio.ByteBuffer.allocate(4096); val all = StringBuilder()
+            while (true) { val n = readSampleData(b, 0); if (n < 0) break; all.append(String(b.array(), 0, n)).append('|'); advance() }
+            release(); all.toString()
+        }
+        assertTrue(text, Regex("[ก-๛]{4}").containsMatchIn(text) && "Second line" !in text)
+    }
+
     // ---------- Updates ----------
 
     /** The real thing, from the internet: whatever comes in has to work here. */
@@ -502,6 +520,26 @@ class PhoneTest {
             until("one file", 10) { p.mediaItemCount == 1 && p.repeatMode == androidx.media3.common.Player.REPEAT_MODE_OFF }
             Thread.sleep(500)
             assertEquals(Repeat.ONE, app.settings.repeat)
+        }
+    }
+
+    /** Home makes a video small; the hide button takes the window away and leaves the sound. */
+    @Test fun smallWindowCanBeHiddenWhileTheSoundGoesOn() {
+        val job = finish(app.downloads.add("${site.root}/clip.mp4", "clip", Kind.VIDEO))
+        fun windows() = device.executeShellCommand("dumpsys activity activities").lines().count { "mode=pinned" in it || "windowingMode=pinned" in it || "mWindowingMode=pinned" in it }
+        ui { PlayerActivity.play(rule.activity, job) }
+        until("sound") { PlaybackService.running && sound.isMusicActive }
+        withPlayer { p ->
+            ui { p.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE }
+            Thread.sleep(1000)
+            device.pressHome()
+            until("small window", 10) { windows() > 0 }
+            Thread.sleep(1500)
+            // Exactly what its button sends.
+            app.sendBroadcast(Intent("app.nira.browser.HIDE").setPackage(app.packageName))
+            until("window gone", 10) { windows() == 0 }
+            Thread.sleep(2000)
+            assertTrue("sound goes on", ui { p.isPlaying } && sound.isMusicActive)
         }
     }
 

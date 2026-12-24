@@ -186,6 +186,7 @@ update_tap|Tap to update. Your tabs and downloads stay.|แตะเพื่อ
 update_now|Updating. Nira closes for a moment; open it again after that.|กำลังอัปเดต Nira จะปิดสักครู่ แล้วเปิดใหม่ได้เลย
 note_updates|New versions|รุ่นใหม่ของแอป
 note_playing|Playing in the background|กำลังเล่นพื้นหลัง
+hide_window|Hide, keep the sound|ซ่อนหน้าต่าง เสียงเล่นต่อ
 listen_only|Sound only, in the background|ฟังแค่เสียงในพื้นหลัง
 subs|Subtitles|ซับไตเติล
 subs_in|%s subtitles|ซับ%s

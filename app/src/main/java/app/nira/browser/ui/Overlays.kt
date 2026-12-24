@@ -320,7 +320,7 @@ private fun Choose(m: MediaInfo, settings: app.nira.browser.data.Settings, onSav
         if (!more) {
             if (m.videos.isNotEmpty()) BigButton(Icons.Rounded.Download, R.string.save_video, listOfNotNull(video?.label?.takeIf { it > 0 }?.let { "${it}p" }, sizeText(video?.bytes ?: 0), subs.firstOrNull()?.takeIf { settings.saveSubs }?.let { s ->
                 // YouTube often refuses its own translations; then the next one is what you get.
-                val other = subs.getOrNull(1)?.takeIf { s.auto }
+                val other = subs.getOrNull(1)?.takeIf { s.auto && !s.here }
                 if (other == null) stringResource(R.string.subs_in, language(s.lang)) else stringResource(R.string.subs_or, language(s.lang), language(other.lang))
             }).joinToString(" · "), true, "download") { save(Kind.VIDEO) }
             if (m.hasAudio) BigButton(Icons.Rounded.MusicNote, R.string.save_audio, sizeText(m.audioBytes), m.videos.isEmpty(), "downloadAudio") { save(Kind.AUDIO) }

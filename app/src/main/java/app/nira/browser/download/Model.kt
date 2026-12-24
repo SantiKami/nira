@@ -35,8 +35,11 @@ data class Job(
 
 data class VideoChoice(val height: Int, val label: Int, val fps: Int, val bytes: Long)
 
-/** @param auto written by a machine, not by the video's maker. */
-data class Subtitle(val lang: String, val auto: Boolean)
+/**
+ * @param auto written by a machine, not by the video's maker.
+ * @param here translated on this phone: sites list their own translations but seldom hand them out.
+ */
+data class Subtitle(val lang: String, val auto: Boolean, val here: Boolean = false)
 
 data class MediaInfo(
     val source: String,
@@ -142,7 +145,21 @@ object SubtitlePicker {
     /** Everything a video has. A language written by its maker hides the machine's version of it. */
     fun all(o: JSONObject): List<Subtitle> {
         val made = languages(o, "subtitles")
-        return made.map { Subtitle(it, false) } + languages(o, "automatic_captions").filter { it !in made }.map { Subtitle(it, true) }
+        val machine = languages(o, "automatic_captions").filter { it !in made }.map { Subtitle(it, true) }
+        return made.map { Subtitle(it, false) } + if (english(o) == null) machine else listOf(Subtitle(HERE, true, here = true)) + machine.filter { it.lang.base() != HERE }
+    }
+
+    /** What the phone can translate into. */
+    const val HERE = "th"
+
+    /** The English to make Thai subtitles from; null when there is none, or when there is real Thai. */
+    fun english(o: JSONObject): String? {
+        val made = languages(o, "subtitles")
+        val machine = languages(o, "automatic_captions")
+        val spoken = o.str("language")?.base()
+        if (made.best(HERE) != null || spoken == HERE || "$HERE-orig" in machine) return null
+        // A machine's English counts only when English was spoken; otherwise it is a translation too.
+        return made.best("en") ?: machine.firstOrNull { it == "en-orig" } ?: if (spoken == "en") machine.best("en") else null
     }
 
     fun pick(o: JSONObject, first: String) = pick(all(o), o.str("language")?.base(), first)
@@ -162,7 +179,7 @@ object SubtitlePicker {
             else -> listOfNotNull(machine.best(first))
         }
         // Other players show the first one in the file.
-        return (chosen + auto.distinctBy { it.base() }.map { Subtitle(it, true) }).sortedBy { it.lang.base() != first.base() }
+        return (chosen + auto.distinctBy { it.base() }.map { Subtitle(it, true) }).sortedBy { it.lang.base() != first.base() }.map { s -> if (s.auto && all.any { it.here && it.lang == s.lang }) s.copy(here = true) else s }
     }
 
     /** The language a job was asked to put first. */

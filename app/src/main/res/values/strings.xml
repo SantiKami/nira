@@ -186,6 +186,7 @@
     <string name="update_now">Updating. Nira closes for a moment; open it again after that.</string>
     <string name="note_updates">New versions</string>
     <string name="note_playing">Playing in the background</string>
+    <string name="hide_window">Hide, keep the sound</string>
     <string name="listen_only">Sound only, in the background</string>
     <string name="subs">Subtitles</string>
     <string name="subs_in">%s subtitles</string>

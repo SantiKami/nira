@@ -186,6 +186,7 @@
     <string name="update_now">กำลังอัปเดต Nira จะปิดสักครู่ แล้วเปิดใหม่ได้เลย</string>
     <string name="note_updates">รุ่นใหม่ของแอป</string>
     <string name="note_playing">กำลังเล่นพื้นหลัง</string>
+    <string name="hide_window">ซ่อนหน้าต่าง เสียงเล่นต่อ</string>
     <string name="listen_only">ฟังแค่เสียงในพื้นหลัง</string>
     <string name="subs">ซับไตเติล</string>
     <string name="subs_in">ซับ%s</string>

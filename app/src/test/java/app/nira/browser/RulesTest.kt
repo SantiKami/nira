@@ -1,5 +1,7 @@
 package app.nira.browser
 
+import app.nira.browser.download.SubtitleText
+import app.nira.browser.download.Cue
 import app.nira.browser.download.FileNames
 import app.nira.browser.download.FormatPicker
 import app.nira.browser.download.Job
@@ -158,7 +160,14 @@ class RulesTest {
         assertEquals("the maker's English, a machine's Thai", "auto:th,en", pick(o("en de", "en th de")))
         assertEquals("auto:th,en-orig", pick(o("", "de en en-orig th", "en")))
         assertEquals("auto:th-orig", pick(o("", "de en th th-orig", "th")))
+        assertEquals("English alone: Thai is made here", "auto:th,en", pick(o("en")))
         assertEquals("de", pick(o("de fr")))
+        assertEquals("en", SubtitlePicker.english(o("en de", "th en-orig")))
+        assertEquals("en-orig", SubtitlePicker.english(o("", "th en en-orig", "en")))
+        assertNull("that English is a translation itself", SubtitlePicker.english(o("", "th en ko-orig", "ko")))
+        assertNull(SubtitlePicker.english(o("th en")))
+        assertNull(SubtitlePicker.english(o("en", "th-orig", "th")))
+        assertTrue(SubtitlePicker.pick(o("en", "th"), "th").first().here)
         assertNull(pick(o("live_chat")))
         assertNull(pick(JSONObject()))
         // Another language, chosen for one video.
@@ -173,6 +182,25 @@ class RulesTest {
         assertEquals("en", SubtitlePicker.arrived("auto:th,en", listOf("eng")))
         assertEquals("pt-BR", SubtitlePicker.arrived("pt-BR,en", listOf("por")))
         assertNull(SubtitlePicker.arrived("auto:th", emptyList()))
+    }
+
+    @Test fun translatesWholeSentencesInTime() {
+        val srt = "1\n00:00:01,000 --> 00:00:03,000\n<i>So in</i>\n\n2\n00:00:02,000 --> 00:00:04,000\ncollege I met Dr. Lee. Hello\nthere!\n\n3\n00:00:09,000 --> 00:00:10,000\n[Music]\n\n4\n00:01:00,000 --> 00:01:12,000\nLong.\n"
+        val cues = SubtitleText.parse(srt)
+        assertEquals(listOf("So in", "college I met Dr. Lee. Hello there!", "[Music]", "Long."), cues.map { it.text })
+        val s = SubtitleText.sentences(cues)
+        assertEquals(listOf("So in college I met Dr. Lee.", "Hello there!", "[Music]", "Long."), s.map { it.text })
+        assertEquals(1000L, s[0].from); assertTrue("${s[0]}", s[0].to in 3000..3600); assertEquals(4000L, s[1].to)
+        val thai = SubtitleText.toThai(cues) { l -> l.map { if (it == "Long.") "ทําให้ดู ".repeat(20) else if (it.startsWith("Hello")) "" else "ไทย" } }
+        assertEquals(listOf("ไทย", "Hello there!", "[ดนตรี]"), thai.take(3).map { it.text })
+        val long = thai.drop(3)
+        assertTrue("$long", long.size in 2..4 && long.all { it.text.length <= 90 && it.text.startsWith("ทำ") })
+        assertEquals(60_000L, long.first().from); assertEquals(72_000L, long.last().to)
+        assertTrue(long.zipWithNext().all { (a, b) -> a.to == b.from })
+        assertEquals(thai, SubtitleText.parse(SubtitleText.write(thai)))
+        // Machine-made, without a single full stop.
+        val flat = SubtitleText.sentences((0 until 40).map { Cue(it * 2000L, it * 2000L + 3000, "words that just go on and on") })
+        assertTrue("${flat.size}", flat.size in 10..20 && flat.all { it.text.length < 130 })
     }
 
     @Test fun explainsFailures() {

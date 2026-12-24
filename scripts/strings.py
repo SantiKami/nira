@@ -121,6 +121,7 @@ p_crash|This page stopped working|หน้านี้หยุดทำงา�
 p_crash_b|It may have used too much memory.|อาจใช้หน่วยความจำมากเกินไป
 p_other|This page didn\\'t load|โหลดหน้านี้ไม่สำเร็จ
 e_offline|Couldn\\'t connect. Check the internet and try again.|เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่
+e_check|The site has paused requests from this internet connection for now. Nothing is wrong with the video. Please try again later.|เว็บพักการขอวิดีโอจากเน็ตนี้ไว้ชั่วคราว วิดีโอไม่ได้เสีย รอสักพักแล้วค่อยลองใหม่
 e_login|This video needs a signed-in account. Sign in on the site, then turn on \\"Use site sign-in\\" in Settings.|วิดีโอนี้ต้องล็อกอิน ล็อกอินในเว็บนั้นก่อน แล้วเปิด \\"ใช้การล็อกอินของเว็บ\\" ในตั้งค่า
 e_protected|This video is copy-protected and can\\'t be saved.|วิดีโอนี้มีระบบป้องกันการคัดลอก จึงบันทึกไม่ได้
 e_unsupported|No video found on this page. Play the video first, then try again.|ไม่พบวิดีโอในหน้านี้ ลองกดเล่นวิดีโอก่อนแล้วลองใหม่

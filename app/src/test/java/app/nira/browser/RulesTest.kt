@@ -205,7 +205,7 @@ class RulesTest {
 
     @Test fun explainsFailures() {
         mapOf(
-            "ERROR: This video is DRM protected" to Trouble.PROTECTED, "Sign in to confirm you’re not a bot" to Trouble.LOGIN, "ERROR: Unsupported URL: x" to Trouble.UNSUPPORTED,
+            "ERROR: This video is DRM protected" to Trouble.PROTECTED, "Sign in to confirm you’re not a bot" to Trouble.CHECK, "Sign in to confirm your age" to Trouble.LOGIN, "Private video. Sign in if you've been granted access" to Trouble.LOGIN, "ERROR: Unsupported URL: x" to Trouble.UNSUPPORTED,
             "HTTP Error 403: Forbidden" to Trouble.REFUSED, "Failed to resolve 'x'" to Trouble.OFFLINE, "Video unavailable" to Trouble.GONE, null to Trouble.OTHER,
         ).forEach { (m, want) -> assertEquals(m, want, Trouble.from(m)) }
     }

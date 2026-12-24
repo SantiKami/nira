@@ -119,7 +119,7 @@ fun clock(seconds: Int): String =
 
 @StringRes
 fun Trouble.text() = when (this) {
-    Trouble.OFFLINE -> R.string.e_offline; Trouble.LOGIN -> R.string.e_login; Trouble.PROTECTED -> R.string.e_protected
+    Trouble.OFFLINE -> R.string.e_offline; Trouble.CHECK -> R.string.e_check; Trouble.LOGIN -> R.string.e_login; Trouble.PROTECTED -> R.string.e_protected
     Trouble.UNSUPPORTED -> R.string.e_unsupported; Trouble.GONE -> R.string.e_gone; Trouble.REGION -> R.string.e_region
     Trouble.REFUSED -> R.string.e_refused; Trouble.LIVE -> R.string.live_now; Trouble.APP_FILE -> R.string.e_app
     Trouble.SPACE -> R.string.e_space; Trouble.OTHER -> R.string.e_other

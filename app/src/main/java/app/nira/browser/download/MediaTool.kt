@@ -57,7 +57,7 @@ class MediaTool(private val context: Context) {
             // yt-dlp picks that way itself, so it stays up to date. No good this time? Then the long way, as before.
             val quick = runCatching { ask(url, referer, quick = true) }.onFailure { android.util.Log.i("Nira", "quick look: ${it.message?.take(300)}") }
             quick.getOrNull()?.let { return it }
-            if (Trouble.from(quick.exceptionOrNull()?.message) in setOf(Trouble.GONE, Trouble.REGION, Trouble.PROTECTED, Trouble.LIVE)) quick.getOrThrow()
+            if (Trouble.from(quick.exceptionOrNull()?.message) in setOf(Trouble.GONE, Trouble.REGION, Trouble.PROTECTED, Trouble.LIVE, Trouble.CHECK)) quick.getOrThrow()
         }
         return ask(url, referer, quick = false)
     }
@@ -91,7 +91,7 @@ class MediaTool(private val context: Context) {
     fun fetch(job: Job, dir: File, onProgress: (Progress?) -> Unit): File {
         dir.mkdirs()
         val info = known(job.source).takeIf { it.exists() && fresh(it) }
-        val quick = info != null && try { prepare(); run(job, dir, withThai(job, dir, info) ?: info, onProgress); true } catch (e: YoutubeDLException) { info.delete(); false }
+        val quick = info != null && try { prepare(); run(job, dir, withThai(job, dir, info) ?: info, onProgress); true } catch (e: YoutubeDLException) { if (Trouble.from(e.message) == Trouble.CHECK) throw e; info.delete(); false }
         if (!quick) try { withFreshTool { prepare(); run(job, dir, withThai(job, dir, null), onProgress) } } catch (e: YoutubeDLException) {
             // Subtitles that can't be put in are left out.
             if (job.subs == null || !Regex("subtitle|postprocess", RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty())) throw e
@@ -133,7 +133,7 @@ class MediaTool(private val context: Context) {
             val made = o.optJSONObject("subtitles") ?: JSONObject().also { o.put("subtitles", it) }
             made.put(SubtitlePicker.HERE, JSONArray().put(JSONObject().put("ext", "srt").put("data", thai.readText()).put("url", "about:blank")))
             File(dir, "page.json").apply { writeText(o.toString()) }
-        } catch (e: Exception) { android.util.Log.w("Nira", "no Thai subtitles", e); null } catch (e: LinkageError) { null }
+        } catch (e: Exception) { if (Trouble.from(e.message) == Trouble.CHECK) throw e; android.util.Log.w("Nira", "no Thai subtitles", e); null } catch (e: LinkageError) { null }
     }
 
     private fun run(job: Job, dir: File, info: File?, onProgress: (Progress?) -> Unit) {

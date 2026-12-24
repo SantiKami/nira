@@ -121,6 +121,7 @@
     <string name="p_crash_b">It may have used too much memory.</string>
     <string name="p_other">This page didn\'t load</string>
     <string name="e_offline">Couldn\'t connect. Check the internet and try again.</string>
+    <string name="e_check">The site has paused requests from this internet connection for now. Nothing is wrong with the video. Please try again later.</string>
     <string name="e_login">This video needs a signed-in account. Sign in on the site, then turn on \"Use site sign-in\" in Settings.</string>
     <string name="e_protected">This video is copy-protected and can\'t be saved.</string>
     <string name="e_unsupported">No video found on this page. Play the video first, then try again.</string>

@@ -219,7 +219,7 @@ data class Progress(val done: Long, val total: Long, val speed: Long) {
     }
 }
 
-enum class Trouble { OFFLINE, LOGIN, PROTECTED, UNSUPPORTED, GONE, REGION, REFUSED, LIVE, APP_FILE, SPACE, OTHER;
+enum class Trouble { OFFLINE, CHECK, LOGIN, PROTECTED, UNSUPPORTED, GONE, REGION, REFUSED, LIVE, APP_FILE, SPACE, OTHER;
     companion object {
         fun from(message: String?): Trouble {
             val m = message.orEmpty().lowercase()
@@ -229,7 +229,9 @@ enum class Trouble { OFFLINE, LOGIN, PROTECTED, UNSUPPORTED, GONE, REGION, REFUS
                 has("no space left", "enospc") -> SPACE
                 has("drm") -> PROTECTED
                 has("not available in your country", "geo restrict", "geo-restrict", "blocked it in your country") -> REGION
-                has("not a bot", "sign in", "log in", "login", "private video", "members-only", "cookies", "age-restricted", "confirm your age") -> LOGIN
+                // The site wants to know who is asking, whatever the video. It passes; asking more makes it last longer.
+                has("not a bot") -> CHECK
+                has("sign in", "log in", "login", "private video", "members-only", "cookies", "age-restricted", "confirm your age") -> LOGIN
                 has("unsupported url", "no video", "no media", "no formats", "unable to extract", "there is no") -> UNSUPPORTED
                 has("video unavailable", "has been removed", "404", "not found", "does not exist", "no longer available") -> GONE
                 has("live event will begin", "is live", "premieres in") -> LIVE

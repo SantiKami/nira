@@ -89,7 +89,7 @@ fun Browse(state: AppState) {
                 tab.problem != null -> Problem(tab)
                 else -> Page(tab)
             }
-            SaveButton(tab, Modifier.align(Alignment.BottomEnd).padding(16.dp)) { state.lookFor(tab.url, tab.media.toList(), tab.title) }
+            SaveButton(tab, Modifier.align(Alignment.BottomEnd).padding(16.dp)) { state.lookFor(tab.url, tab.media.toList(), tab.title, tab) }
         }
         if (state.finding) FindBar(tab) { state.finding = false; tab.find("") } else BottomBar(state, tab)
     }

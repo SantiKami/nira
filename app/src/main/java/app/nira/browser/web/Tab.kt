@@ -36,15 +36,22 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.nira.browser.download.MediaInfo
+import app.nira.browser.download.PageInfo
 import app.nira.browser.nira
 import app.nira.browser.play.PagePlayService
 import app.nira.browser.play.PlaybackService
 import app.nira.browser.shields.Shields
 import app.nira.browser.shields.strings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
 
 enum class PageProblem { OFFLINE, NOT_SECURE, NO_HTTPS, CRASHED, OTHER }
 
@@ -128,6 +135,15 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
     fun findNext(forward: Boolean) { web?.findNext(forward) }
     fun pauseMedia() { web?.evaluateJavascript(PageScripts.PAUSE_MEDIA, null) }
     fun playMedia() { web?.evaluateJavascript(PageScripts.PLAY_MEDIA, null) }
+
+    /** What the open page itself knows about its video; null when that isn't enough. */
+    suspend fun videoOnPage(): MediaInfo? {
+        val w = web ?: return null
+        val page = url
+        val id = PageInfo.videoId(page) ?: return null
+        val answer = withTimeoutOrNull(1500) { suspendCancellableCoroutine { c -> w.evaluateJavascript(PageInfo.script(id)) { if (c.isActive) c.resume(it) } } }
+        return withContext(Dispatchers.Default) { PageInfo.read(answer, page, settings.subLang) }
+    }
 
     fun askPlaying(answer: (Boolean) -> Unit) {
         val w = web ?: return answer(false)

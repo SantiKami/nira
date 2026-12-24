@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import app.nira.browser.download.PageInfo
 import app.nira.browser.download.Job
 import app.nira.browser.download.JobState
 import app.nira.browser.download.Kind
@@ -251,6 +252,23 @@ class PhoneTest {
         }
         app.downloads.remove(job.id, withFile = true)
         app.contentResolver.query(Uri.parse(job.uri), null, null, null, null)!!.use { assertEquals("file deleted too", 0, it.count) }
+    }
+
+    /** A page made here under YouTube's name: nothing is asked of the real one. */
+    @Test fun videoChoicesComeFromTheOpenPageAtOnce() {
+        val url = "https://m.youtube.com/watch?v=abcdefghijk"
+        val page = """<!doctype html><title>T</title><script>ytInitialPlayerResponse={playabilityStatus:{status:"OK"},videoDetails:{videoId:"abcdefghijk",title:"From the page",author:"A",lengthSeconds:"60"},
+            streamingData:{adaptiveFormats:[{mimeType:'video/mp4; codecs="avc1.4d"',width:1280,height:720,fps:30,contentLength:"9000000",bitrate:900000},{mimeType:'audio/mp4; codecs="mp4a.40.2"',contentLength:"900000",bitrate:128000}]}}</script>"""
+        open("/before", "x")
+        ui { tab.web!!.loadDataWithBaseURL(url, page, "text/html", "utf-8", url) }
+        until("page") { tab.url == url && tab.title == "T" && tab.hasVideo }
+        val start = System.currentTimeMillis()
+        ui { state.lookFor(tab.url, emptyList(), tab.title, tab) }
+        val m = look().items.single()
+        assertTrue("took ${System.currentTimeMillis() - start} ms", System.currentTimeMillis() - start < 1500)
+        assertEquals(listOf("From the page", 720), listOf(m.title, m.videos.single().label))
+        // The next video is on its way but this page still holds the last one: that mustn't be offered.
+        assertEquals("null", js(PageInfo.script("AAAAAAAAAAA")).toString())
     }
 
     @Test fun savesTheChosenQualityOfAStream() {

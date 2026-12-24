@@ -47,6 +47,7 @@ class AppState(val app: NiraApp, host: Tab.Host) {
 
     var lookup by mutableStateOf<Lookup>(Lookup.Working); private set
     private var lookupJob: Job? = null
+    private var lookupTab: Tab? = null
     private var lookupArgs: Triple<String, List<FoundMedia>, String>? = null
 
     fun go(to: Place) { sheet = null; if (place != to) trail += to }
@@ -59,14 +60,16 @@ class AppState(val app: NiraApp, host: Tab.Host) {
         browser.current.open(UrlTools.fromInput(input, app.settings.search.template))
     }
 
-    /** Asks yt-dlp about the page first; a video address seen while the page loaded is the fallback. */
-    fun lookFor(url: String, found: List<FoundMedia> = emptyList(), title: String = "") {
+    /** The page itself first, if it is open in [tab]: that is instant. Then yt-dlp; a video address seen while the page loaded is the fallback. */
+    fun lookFor(url: String, found: List<FoundMedia> = emptyList(), title: String = "", tab: Tab? = null) {
         lookupArgs = Triple(url, found, title)
+        lookupTab = tab
         sheet = Sheet.MEDIA
         lookup = Lookup.Working
         lookupJob?.cancel()
         lookupJob = app.scope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val onPage = withContext(Dispatchers.Main) { tab?.takeIf { it.url == url }?.videoOnPage() }
+            val result = if (onPage != null) Lookup.Ready(listOf(onPage)) else withContext(Dispatchers.IO) {
                 var first: Throwable? = null
                 val order = listOf("m3u8", "mpd", "mp4", "webm")
                 val tries = listOf(url to null) + found.sortedBy { f -> order.indexOf(f.kind).let { if (it < 0) 9 else it } }.take(4).map { it.url to it.page }
@@ -85,7 +88,7 @@ class AppState(val app: NiraApp, host: Tab.Host) {
         }
     }
 
-    fun lookAgain() { lookupArgs?.let { lookFor(it.first, it.second, it.third) } }
+    fun lookAgain() { lookupArgs?.let { lookFor(it.first, it.second, it.third, lookupTab) } }
     fun closeSheet() { if (sheet == Sheet.MEDIA) lookupJob?.cancel(); sheet = null }
 
     fun leave(tab: Tab, what: Leave) {

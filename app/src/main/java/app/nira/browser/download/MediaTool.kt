@@ -90,6 +90,8 @@ class MediaTool(private val context: Context) {
     /** Runs one job inside [dir]; call again with the same folder to continue where it stopped. */
     fun fetch(job: Job, dir: File, onProgress: (Progress?) -> Unit): File {
         dir.mkdirs()
+        // Chosen from what the page told, so the site hasn't been asked yet. The answer of this is what is saved from.
+        if (UrlTools.isYouTube(job.source) && !known(job.source).run { exists() && fresh(this) }) look(job.source, job.referer)
         val info = known(job.source).takeIf { it.exists() && fresh(it) }
         val quick = info != null && try { prepare(); run(job, dir, withThai(job, dir, info) ?: info, onProgress); true } catch (e: YoutubeDLException) { if (Trouble.from(e.message) == Trouble.CHECK) throw e; info.delete(); false }
         if (!quick) try { withFreshTool { prepare(); run(job, dir, withThai(job, dir, null), onProgress) } } catch (e: YoutubeDLException) {
@@ -118,7 +120,7 @@ class MediaTool(private val context: Context) {
             val thai = File(dir, "thai.srt")
             if (!thai.exists()) {
                 withCookies(job.source) { cookies ->
-                    YoutubeDL.execute(request(null, job.referer, cookies).addOption("--load-info-json", page.path).addOption("--skip-download").addOption("--no-playlist")
+                    YoutubeDL.execute(sameRoad(request(null, job.referer, cookies), job.source, page).addOption("--load-info-json", page.path).addOption("--skip-download").addOption("--no-playlist")
                         .addOption("--write-subs").addOption("--write-auto-subs").addOption("--sub-langs", from).addOption("--sub-format", "srt/vtt/ttml/best").addOption("--convert-subs", "srt")
                         .addOption("-o", File(dir, "english.%(ext)s").path), job.id)
                 }
@@ -139,7 +141,7 @@ class MediaTool(private val context: Context) {
     private fun run(job: Job, dir: File, info: File?, onProgress: (Progress?) -> Unit) {
         withCookies(job.source) { cookies ->
             val r = request(job.source.takeIf { info == null }, job.referer, cookies)
-            info?.let { r.addOption("--load-info-json", it.path) }
+            info?.let { sameRoad(r, job.source, it).addOption("--load-info-json", it.path) }
             r
                 .addOption("--no-playlist").addOption("--continue").addOption("--no-mtime").addOption("--newline")
                 .addOption("--progress-template", Progress.TEMPLATE)
@@ -200,6 +202,11 @@ class MediaTool(private val context: Context) {
         val a = java.net.InetAddress.getAllByName("www.youtube.com").first { it is java.net.Inet6Address }
         java.net.Socket().use { it.connect(java.net.InetSocketAddress(a, 443), 700) }
     }.isSuccess
+
+    /** YouTube's addresses are for the one who asked. Asked over IPv6, then fetched over IPv4, they may be refused, or wait 20 seconds for a lost call. */
+    private fun sameRoad(r: YoutubeDLRequest, url: String, info: File) = r.apply {
+        if (UrlTools.isYouTube(url) && Regex("[?&/]ip[=/][0-9a-fA-F]+%3A").containsMatchIn(info.readText()) && newRoadWorks()) addOption("--force-ipv6")
+    }
 
     /** @param quick without running the site's own code. The library always asks for that, and only a word after its own can take it back. */
     private fun request(url: String?, referer: String?, cookies: File?, patience: Int = 20, quick: Boolean = false) = YoutubeDLRequest(listOfNotNull("--no-js-runtimes".takeIf { quick }, url)).apply {

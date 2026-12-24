@@ -4,6 +4,7 @@ import app.nira.browser.download.SubtitleText
 import app.nira.browser.download.Cue
 import app.nira.browser.download.FileNames
 import app.nira.browser.download.FormatPicker
+import app.nira.browser.download.PageInfo
 import app.nira.browser.download.Job
 import app.nira.browser.download.Kind
 import app.nira.browser.download.Progress
@@ -232,5 +233,21 @@ class RulesTest {
         val both = """{"vcodec":"avc1","acodec":"mp4a","height":360}"""
         assertFalse(FormatPicker.complete(JSONObject("""{"formats":[$both]}""")))
         assertTrue(FormatPicker.complete(JSONObject("""{"formats":[$both,{"vcodec":"none","acodec":"opus"}]}""")))
+    }
+
+    @Test fun readsAVideoFromItsOwnPage() {
+        assertEquals("gJbIM-HygLI", PageInfo.videoId("https://m.youtube.com/watch?v=gJbIM-HygLI&list=RDgJbIM-HygLI"))
+        assertEquals("gJbIM-HygLI", PageInfo.videoId("https://www.youtube.com/shorts/gJbIM-HygLI?x=1"))
+        assertEquals(null, PageInfo.videoId("https://a.b/watch?v=gJbIM-HygLI"))
+        assertEquals(null, PageInfo.videoId("https://m.youtube.com/"))
+        fun page(status: String = "OK", live: Boolean = false, sound: Boolean = true) = """{"status":"$status","video":{"title":"t","author":"a","lengthSeconds":"192","isLive":$live,"thumbnail":{"thumbnails":[{"url":"small","width":1},{"url":"big","width":9}]}},
+            "formats":[{"mimeType":"video/webm; codecs=\"vp9\"","width":1920,"height":1080,"fps":30,"contentLength":"900","bitrate":3000000},{"mimeType":"video/mp4; codecs=\"avc1.64\"","width":1920,"height":1080,"fps":30,"contentLength":"1000","bitrate":2500000}
+            ${if (sound) """,{"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","contentLength":"100","bitrate":130000,"audioChannels":2},{"mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","contentLength":"40","bitrate":50000,"audioChannels":2}""" else ""}],
+            "captions":{"captionTracks":[{"languageCode":"en","kind":"asr"}],"translationLanguages":[{"languageCode":"th"},{"languageCode":"fr"}]}}"""
+        val m = PageInfo.read(page(), "https://m.youtube.com/watch?v=x", "th")!!
+        assertEquals(listOf("t", "a", "big", 192, 1100L, 100L), listOf(m.title, m.by, m.thumb, m.seconds, m.videos.single().bytes, m.audioBytes))
+        assertEquals("th", m.subs.first().lang); assertTrue(m.subs.first().here)
+        // Not enough to go by: the site is asked, as before.
+        listOf(page("LOGIN_REQUIRED"), page(live = true), page(sound = false), "null", null).forEach { assertEquals(null, PageInfo.read(it, "https://m.youtube.com/watch?v=x", "th")) }
     }
 }

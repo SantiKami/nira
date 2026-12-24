@@ -48,8 +48,8 @@ class NiraApp : Application() {
         downloads = Downloads(this, db)
         playlists = Playlists(db)
         scope.launch(Dispatchers.IO) { runCatching { shields.start() }.onFailure { android.util.Log.e("Nira", "shields", it) } }
-        // Not while the first screen is being drawn.
-        scope.launch(Dispatchers.IO) { delay(5000); UpdateJob.schedule(this@NiraApp) }
+        // Not while the first screen is being drawn. Unpacking the video tool takes long the first time, so before anyone waits for it.
+        scope.launch(Dispatchers.IO) { delay(5000); UpdateJob.schedule(this@NiraApp); runCatching { media.prepare() } }
     }
 }
 

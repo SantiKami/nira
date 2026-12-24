@@ -1,0 +1,188 @@
+package app.nira.browser
+
+import app.nira.browser.download.FileNames
+import app.nira.browser.download.FormatPicker
+import app.nira.browser.download.Job
+import app.nira.browser.download.Kind
+import app.nira.browser.download.Progress
+import app.nira.browser.download.SubtitlePicker
+import app.nira.browser.download.Trouble
+import app.nira.browser.update.Release
+import app.nira.browser.web.Leave
+import app.nira.browser.web.LeaveRules
+import app.nira.browser.web.MediaFinder
+import app.nira.browser.web.RequestKind
+import app.nira.browser.web.UrlTools
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RulesTest {
+    private val s = "https://s.example/?q=%s"
+
+    @Test fun typedTextBecomesAddressOrSearch() {
+        mapOf(
+            "example.com" to "https://example.com", "example.com/a?b=c" to "https://example.com/a?b=c", "http://a.b/c" to "http://a.b/c",
+            "localhost:8080/x" to "https://localhost:8080/x", "192.168.1.1" to "https://192.168.1.1", "example.com:8443" to "https://example.com:8443",
+            "ไทย.com" to "https://ไทย.com", "hello" to "https://s.example/?q=hello", "what is 3.5" to "https://s.example/?q=what+is+3.5",
+            "แมว น่ารัก" to "https://s.example/?q=%E0%B9%81%E0%B8%A1%E0%B8%A7+%E0%B8%99%E0%B9%88%E0%B8%B2%E0%B8%A3%E0%B8%B1%E0%B8%81",
+            "javascript:alert(1)" to "https://s.example/?q=javascript%3Aalert%281%29", "file:///etc/hosts" to "https://s.example/?q=file%3A%2F%2F%2Fetc%2Fhosts",
+        ).forEach { (typed, want) -> assertEquals(typed, want, UrlTools.fromInput(typed, s)) }
+    }
+
+    @Test fun hostIsNotFooled() {
+        assertEquals("evil.com", UrlTools.host("https://youtube.com@evil.com/watch"))
+        assertEquals("example.com", UrlTools.host("https://WWW.Example.com:443/a"))
+        assertEquals("[::1]", UrlTools.host("http://[::1]:80/"))
+        assertEquals("", UrlTools.host("about:blank"))
+    }
+
+    @Test fun upgradesToHttpsExceptAtHome() {
+        assertEquals("https://example.com/a", UrlTools.upgrade("http://example.com/a"))
+        assertEquals("http://192.168.1.1/", UrlTools.upgrade("http://192.168.1.1/"))
+        assertEquals("http://10.0.2.2:8080/", UrlTools.upgrade("http://10.0.2.2:8080/"))
+        assertEquals("https://192.168.1.1.evil.com/", UrlTools.upgrade("http://192.168.1.1.evil.com/"))
+    }
+
+    @Test fun findsLinkInSharedText() {
+        assertEquals("https://youtu.be/abc?si=1", UrlTools.firstLink("ดูนี่! https://youtu.be/abc?si=1. เยี่ยม"))
+        assertNull(UrlTools.firstLink("no link"))
+    }
+
+    @Test fun pagesCannotLeaveOrInstallOnTheirOwn() {
+        val store = "intent://details?id=x#Intent;scheme=market;package=com.android.vending;end"
+        for (u in listOf("market://details?id=x", store, "tel:123", "whatsapp://send", "https://play.google.com/store/apps/details?id=x"))
+            assertEquals(u, Leave.Ignore, LeaveRules.decide(u, tapped = false))
+        assertEquals(Leave.InstallPage("market://details?id=x"), LeaveRules.decide("market://details?id=x", true))
+        assertEquals(Leave.InstallPage(store), LeaveRules.decide(store, true))
+        assertEquals(Leave.OpenApp("tel:123"), LeaveRules.decide("tel:123", true))
+        for (u in listOf("javascript:x", "file:///sdcard/a", "content://a/b", "data:text/html,x")) assertEquals(Leave.Ignore, LeaveRules.decide(u, true))
+        assertEquals(Leave.Web("https://a.b/c"), LeaveRules.decide("intent://x#Intent;scheme=foo;S.browser_fallback_url=https%3A%2F%2Fa.b%2Fc;end", true))
+        // A store address hidden in the fallback is still a store.
+        val sneaky = "intent://x#Intent;scheme=foo;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore;end"
+        assertEquals(Leave.InstallPage(sneaky), LeaveRules.decide(sneaky, true))
+    }
+
+    @Test fun recognisesAppFiles() {
+        assertTrue(LeaveRules.isAppFile("https://a.b/x.APK?t=1", null, null))
+        assertTrue(LeaveRules.isAppFile("https://a.b/get", "application/vnd.android.package-archive", null))
+        assertTrue(LeaveRules.isAppFile("https://a.b/get", "application/octet-stream", "video.mp4.apk"))
+        assertFalse(LeaveRules.isAppFile("https://a.b/x.pdf", "application/pdf", "x.pdf"))
+    }
+
+    @Test fun recognisesVideo() {
+        for (u in listOf("https://www.youtube.com/watch?v=abc", "https://m.youtube.com/shorts/abc", "https://youtu.be/abcdefg", "https://www.tiktok.com/@a/video/123", "https://x.com/a/status/12",
+            "https://www.instagram.com/reel/Abc_1/", "https://vimeo.com/22439234", "https://archive.org/details/x")) assertTrue(u, MediaFinder.isVideoPage(u))
+        for (u in listOf("https://www.youtube.com/", "https://evil.com/youtube.com/watch?v=1", "https://notyoutube.com/watch?v=1", "")) assertFalse(u, MediaFinder.isVideoPage(u))
+        assertEquals("m3u8", MediaFinder.match("https://a.b/live/master.m3u8?x=1", "https://a.b/")?.kind)
+        assertNull(MediaFinder.match("https://a.b/seg-12.mp4", "https://a.b/"))
+        assertNull(MediaFinder.match("https://a.b/app.js", "https://a.b/"))
+        assertNull(MediaFinder.match("blob:https://a.b/1.mp4", "https://a.b/"))
+    }
+
+    @Test fun guessesRequestKind() {
+        assertEquals(listOf("script"), RequestKind.guess("https://a.b/x.js?v=1", "*/*", false))
+        assertEquals(listOf("image"), RequestKind.guess("https://a.b/x", "image/avif,image/webp,*/*", false))
+        assertEquals(listOf("subdocument"), RequestKind.guess("https://a.b/x", "text/html,*/*", false))
+        assertEquals(listOf("document"), RequestKind.guess("https://a.b/x", "text/html", true))
+    }
+
+    private val sample = """{"title":"คลิป","duration":100,"webpage_url":"https://a.b/v","thumbnail":null,"formats":[
+        {"format_id":"sb","ext":"mhtml","vcodec":"none","acodec":"none","height":90},
+        {"format_id":"6ch","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","audio_channels":6,"filesize":99000},
+        {"format_id":"a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":1000},
+        {"format_id":"v1","ext":"mp4","vcodec":"avc1.64","acodec":"none","height":1080,"width":1920,"fps":60,"filesize":9000},
+        {"format_id":"v2","ext":"webm","vcodec":"vp9","acodec":"none","height":1080,"width":1920,"fps":60,"filesize":7000},
+        {"format_id":"v3","ext":"webm","vcodec":"vp9","acodec":"none","height":2160,"width":3840,"fps":30,"filesize_approx":50000},
+        {"format_id":"d","ext":"mp4","vcodec":"avc1","acodec":"none","height":4320,"has_drm":true},
+        {"format_id":"c","ext":"mp4","vcodec":"avc1","acodec":"mp4a","height":360,"width":640,"tbr":800}]}"""
+
+    @Test fun offersOneChoicePerQuality() {
+        val m = FormatPicker.parse(JSONObject(sample), "https://a.b/v", null).single()
+        assertEquals("คลิป", m.title)
+        assertNull(m.thumb)
+        assertEquals(listOf(2160, 1080, 360), m.videos.map { it.label })
+        assertEquals(10000, m.videos[1].bytes)          // H.264 picture plus sound
+        assertEquals(800L * 125 * 100, m.videos[2].bytes) // sound already inside
+        assertTrue(m.hasAudio)
+    }
+
+    @Test fun tallClipIsNamedByItsShortSide() {
+        val o = JSONObject("""{"title":"t","formats":[{"ext":"mp4","vcodec":"h264","acodec":"aac","width":1080,"height":1920}]}""")
+        assertEquals(1080, FormatPicker.parse(o, "https://a.b", null).single().videos.single().label)
+    }
+
+    @Test fun plainFileWithoutDetailsStillWorks() {
+        val o = JSONObject("""{"title":"t","ext":"mp4","url":"https://a.b/x.mp4"}""")
+        assertEquals(listOf(0), FormatPicker.parse(o, "https://a.b/x.mp4", null).single().videos.map { it.height })
+    }
+
+    @Test fun protectedVideoOffersNothing() =
+        assertTrue(FormatPicker.parse(JSONObject("""{"title":"t","formats":[{"ext":"mp4","vcodec":"avc1","height":720,"has_drm":true}]}"""), "https://a.b", null).isEmpty())
+
+    @Test fun choosesExactHeightFirst() {
+        val f = FormatPicker.selector(Job("1", "u", "t", Kind.VIDEO, height = 2160))
+        assertTrue(f, f.startsWith("bv*[height=2160]"))
+        assertTrue(FormatPicker.selector(Job("1", "u", "t", Kind.AUDIO)).startsWith("ba"))
+    }
+
+    @Test fun readsProgress() {
+        assertEquals(Progress(512, 2048, 100), Progress.parse("NIRA|512|NA|2048.5|100.7"))
+        assertEquals(Progress(5, 10, 0), Progress.parse("NIRA|5|10|NA|NA"))
+        assertNull(Progress.parse("[download] 10%"))
+        assertNull("subtitles don't count", Progress.parse("NIRA|900|900|NA|100|srt"))
+        assertEquals(Progress(9, 90, 1), Progress.parse("NIRA|9|90|NA|1|mp4"))
+    }
+
+    @Test fun offersOnlyNewerVersionsThatFit() {
+        val json = JSONObject("""{"versionCode":3,"versionName":"1.2.0","minSdk":34,"notes":"x","apk":{"arm64-v8a":{"url":"https://a/64","sha256":"AB","size":5},"armeabi-v7a":{"url":"https://a/32","sha256":"cd"}}}""")
+        fun find(have: Long, android: Int, vararg abis: String) = Release.parse(json, have, abis.toList(), android)
+        assertEquals(Release(3, "1.2.0", "x", "https://a/64", "ab", 5), find(2, 34, "arm64-v8a", "armeabi-v7a"))
+        assertEquals("https://a/32", find(2, 35, "armeabi-v7a")?.url)
+        assertNull("same version", find(3, 34, "arm64-v8a"))
+        assertNull("phone too old", find(2, 33, "arm64-v8a"))
+        assertNull("no file for this phone", find(2, 34, "x86_64"))
+    }
+
+    @Test fun picksSubtitlesWorthHaving() {
+        fun o(made: String, machine: String = "", spoken: String? = null) = JSONObject().put("language", spoken)
+            .put("subtitles", JSONObject().apply { made.split(' ').filter { it.isNotEmpty() }.forEach { put(it, org.json.JSONArray("[{}]")) } })
+            .put("automatic_captions", JSONObject().apply { machine.split(' ').filter { it.isNotEmpty() }.forEach { put(it, org.json.JSONArray("[{}]")) } })
+        fun pick(o: JSONObject) = SubtitlePicker.pack(SubtitlePicker.pick(o, "th"))
+        assertEquals("th,en-GB", pick(o("de en-GB fr th live_chat")))
+        assertEquals("th,ja", pick(o("de ja th", "en th", "ja")))
+        assertEquals("the maker's English, a machine's Thai", "auto:th,en", pick(o("en de", "en th de")))
+        assertEquals("auto:th,en-orig", pick(o("", "de en en-orig th", "en")))
+        assertEquals("auto:th-orig", pick(o("", "de en th th-orig", "th")))
+        assertEquals("de", pick(o("de fr")))
+        assertNull(pick(o("live_chat")))
+        assertNull(pick(JSONObject()))
+    }
+
+    @Test fun explainsFailures() {
+        mapOf(
+            "ERROR: This video is DRM protected" to Trouble.PROTECTED, "Sign in to confirm you’re not a bot" to Trouble.LOGIN, "ERROR: Unsupported URL: x" to Trouble.UNSUPPORTED,
+            "HTTP Error 403: Forbidden" to Trouble.REFUSED, "Failed to resolve 'x'" to Trouble.OFFLINE, "Video unavailable" to Trouble.GONE, null to Trouble.OTHER,
+        ).forEach { (m, want) -> assertEquals(m, want, Trouble.from(m)) }
+    }
+
+    @Test fun mobileDataUpdatesLessOften() {
+        val hour = 3_600_000L; val now = 1_000_000 * hour
+        fun due(hours: Int, metered: Boolean) = app.nira.browser.update.UpdateJob.due(now, now - hours * hour, 2, metered)
+        assertTrue(due(48, false)); assertFalse(due(24, false))
+        assertFalse(due(72, true)); assertTrue(due(144, true))
+        assertTrue("never yet", app.nira.browser.update.UpdateJob.due(now, 0, 3, true))
+    }
+
+    @Test fun fileNamesAreSafe() {
+        assertEquals("a b c", FileNames.clean("a/b:c"))
+        assertEquals("nira", FileNames.clean("..."))
+        assertEquals("etc passwd", FileNames.clean("../etc/passwd").trimStart('.', ' '))
+        assertTrue(FileNames.clean("ก".repeat(300)).toByteArray().size <= 180)
+        assertNotNull(FileNames.clean("😀".repeat(100)))
+    }
+}

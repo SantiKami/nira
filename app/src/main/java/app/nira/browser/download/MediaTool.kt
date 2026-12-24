@@ -1,0 +1,172 @@
+package app.nira.browser.download
+
+import android.content.Context
+import android.webkit.CookieManager
+import app.nira.browser.nira
+import app.nira.browser.web.UrlTools
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+/** yt-dlp and FFmpeg, unpacked on first use. All calls block: use a background thread. */
+class MediaTool(private val context: Context) {
+    private var ready = false
+
+    @Synchronized
+    fun prepare() {
+        if (ready) return
+        YoutubeDL.init(context)
+        FFmpeg.init(context)
+        knownDir.listFiles { f -> !fresh(f) }?.forEach { it.delete() }
+        ready = true
+    }
+
+    /**
+     * Sites change and an old yt-dlp stops working. So when a site turns us away, get the current
+     * build (at most every three hours) and try once more.
+     */
+    private fun <T> withFreshTool(block: () -> T): T = try { block() } catch (e: YoutubeDLException) {
+        val settings = context.nira.settings
+        val old = System.currentTimeMillis() - settings.toolCheckedAt > 3 * 3_600_000L
+        val message = e.message.orEmpty()
+        val worthIt = "unsupported url" !in message.lowercase() && Trouble.from(message) in setOf(Trouble.REFUSED, Trouble.LOGIN, Trouble.UNSUPPORTED, Trouble.OTHER)
+        val again = when {
+            // One dropped connection shouldn't send anyone back to the start.
+            Trouble.from(message) == Trouble.OFFLINE -> true
+            old && worthIt -> runCatching { update() }.getOrDefault(false)
+            else -> false
+        }
+        if (again) block() else throw e
+    }
+
+    fun look(url: String, referer: String?): List<MediaInfo> {
+        // Asked about this one a moment ago?
+        known(url).takeIf { it.exists() && fresh(it) }?.let { f -> runCatching { FormatPicker.parse(JSONObject(f.readText()), url, referer) }.getOrNull()?.ifEmpty { null }?.let { return it } }
+        return withFreshTool { ask(url, referer) }
+    }
+
+    private fun ask(url: String, referer: String?): List<MediaInfo> {
+        prepare()
+        return withCookies(url) { cookies ->
+            // Big sites have many addresses and some don't answer; someone is waiting, so move on to the next one soon.
+            val request = request(url, referer, cookies, patience = 8)
+                .addOption("--dump-single-json").addOption("--no-playlist").addOption("--playlist-items", "1:30")
+            val out = YoutubeDL.execute(request, "look-" + UUID.randomUUID()).out
+            val start = out.indexOf('{').also { check(it >= 0) { "no media" } }
+            val text = out.substring(start)
+            val json = JSONObject(text)
+            // Some sites only hand over the address of a stream; its qualities are one step further.
+            val stream = json.str("url")?.takeIf { !json.has("formats") && json.str("ext") in setOf("mpd", "m3u8") && it != url }
+            if (stream != null) look(stream, url).map { it.copy(title = json.str("title") ?: it.title, by = json.str("uploader"), thumb = json.str("thumbnail")) }
+            else FormatPicker.parse(json, url, referer).ifEmpty { error("no media") }.also { if (!json.has("entries")) known(url).writeText(text) }
+        }
+    }
+
+    private val knownDir = File(context.cacheDir, "known")
+    /** Video addresses expire, usually after hours. */
+    private fun fresh(f: File) = System.currentTimeMillis() - f.lastModified() < 30 * 60_000
+    fun forget() { knownDir.deleteRecursively() }
+
+    /** What [look] learned about a page. Using it again saves asking the site a second time. */
+    private fun known(url: String) = File(knownDir.apply { mkdirs() }, Integer.toHexString(url.hashCode()) + url.length + ".json")
+
+    /** Runs one job inside [dir]; call again with the same folder to continue where it stopped. */
+    fun fetch(job: Job, dir: File, onProgress: (Progress?) -> Unit): File {
+        dir.mkdirs()
+        val info = known(job.source).takeIf { it.exists() && fresh(it) }
+        val quick = info != null && try { prepare(); run(job, dir, info, onProgress); true } catch (e: YoutubeDLException) { info.delete(); false }
+        if (!quick) try { withFreshTool { prepare(); run(job, dir, null, onProgress) } } catch (e: YoutubeDLException) {
+            // Subtitles that can't be put in are left out.
+            if (job.subs == null || !Regex("subtitle|postprocess", RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty())) throw e
+            run(job.copy(subs = null), dir, null, onProgress)
+        }
+        return dir.listFiles().orEmpty()
+            .filter { it.name.startsWith("media.") && FileNames.mime(it.extension).let { m -> m.startsWith("video/") || m.startsWith("audio/") } && !Regex("\\.f[^.]+\\.\\w+$|\\.temp\\.").containsMatchIn(it.name) }
+            .maxByOrNull { it.length() } ?: error("no media file produced")
+    }
+
+    private fun run(job: Job, dir: File, info: File?, onProgress: (Progress?) -> Unit) {
+        withCookies(job.source) { cookies ->
+            val r = request(job.source.takeIf { info == null }, job.referer, cookies)
+            info?.let { r.addOption("--load-info-json", it.path) }
+            r
+                .addOption("--no-playlist").addOption("--continue").addOption("--no-mtime").addOption("--newline")
+                .addOption("--progress-template", Progress.TEMPLATE)
+                .addOption("--concurrent-fragments", Runtime.getRuntime().availableProcessors().coerceIn(4, 8)).addOption("--retries", 5).addOption("--fragment-retries", 10)
+                .addOption("-f", FormatPicker.selector(job))
+                .addOption("-o", File(dir, "media.%(ext)s").path)
+                .addOption("--embed-metadata")
+            if (job.kind == Kind.AUDIO) {
+                r.addOption("-x").addOption("--audio-format", job.audio).addOption("--audio-quality", 0)
+            } else {
+                r.addOption("--merge-output-format", "mp4/mkv")
+                job.subs?.let { subs ->
+                    r.addOption("--write-subs")
+                    if (subs.startsWith("auto:")) r.addOption("--write-auto-subs")
+                    r.addOption("--sub-langs", subs.removePrefix("auto:")).addOption("--sub-format", "srt/vtt/ttml/best").addOption("--convert-subs", "srt").addOption("--embed-subs")
+                        // WebM can't hold these subtitles. And a missing subtitle must never cost someone the video.
+                        .addOption("--remux-video", "webm>mkv").addOption("--ignore-errors")
+                }
+            }
+            YoutubeDL.execute(r, job.id) { _, _, line ->
+                Progress.parse(line)?.let(onProgress) ?: if (line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]") || line.startsWith("[EmbedSubtitle]")) onProgress(null) else Unit
+            }
+        }
+    }
+
+    fun stop(id: String) { YoutubeDL.destroyProcessById(id) }
+
+    fun version(): String = runCatching { prepare(); YoutubeDL.versionName(context) ?: YoutubeDL.version(context) }.getOrNull().orEmpty().removePrefix("yt-dlp").trim()
+
+    internal val tool = File(context.noBackupFilesDir, "${YoutubeDL.baseName}/${YoutubeDL.ytdlpDirName}/${YoutubeDL.ytdlpBin}")
+
+    /**
+     * The daily build: what yt-dlp's makers advise for most people, as it has the repairs weeks before a numbered release.
+     * One that doesn't run on this phone is put back to the one before; the next build gets its own chance.
+     * @return true when a newer yt-dlp was installed.
+     */
+    @Synchronized
+    fun update(get: () -> Boolean = { YoutubeDL.updateYoutubeDL(context, YoutubeDL.UpdateChannel.NIGHTLY) == YoutubeDL.UpdateStatus.DONE }): Boolean {
+        prepare()
+        val before = tool.copyTo(File(context.noBackupFilesDir, "yt-dlp.before"), overwrite = true)
+        var good = false
+        try {
+            val changed = get()
+            good = !changed || runs()
+            context.nira.settings.toolCheckedAt = System.currentTimeMillis()
+            return changed && good
+        } finally {
+            if (!good) before.copyTo(tool, overwrite = true)
+            before.delete()
+        }
+    }
+
+    private fun runs() = runCatching { YoutubeDL.execute(YoutubeDLRequest(emptyList<String>()).addOption("--version"), "check-" + UUID.randomUUID()).out.isNotBlank() }
+        .onFailure { android.util.Log.w("Nira", "this yt-dlp doesn't run here", it) }.getOrDefault(false)
+
+    private fun request(url: String?, referer: String?, cookies: File?, patience: Int = 20) = YoutubeDLRequest(listOfNotNull(url)).apply {
+        addOption("--no-warnings"); addOption("--socket-timeout", patience); addOption("--extractor-retries", 5); addOption("--ignore-config")
+        referer?.let { addOption("--referer", it) }
+        cookies?.let { addOption("--cookies", it.path) }
+    }
+
+    /** Only when the person turned it on, and only this one site's cookies. */
+    private fun <T> withCookies(url: String, block: (File?) -> T): T {
+        val pairs = if (context.nira.settings.useSiteLogin) CookieManager.getInstance().getCookie(url) else null
+        if (pairs.isNullOrBlank()) return block(null)
+        val file = File.createTempFile("site", ".txt", context.noBackupFilesDir)
+        try {
+            val host = UrlTools.host(url).removePrefix("m.")
+            file.writeText("# Netscape HTTP Cookie File\n" + pairs.split("; ").filter { '=' in it }.joinToString("") {
+                ".$host\tTRUE\t/\tTRUE\t0\t${it.substringBefore('=')}\t${it.substringAfter('=')}\n"
+            })
+            return block(file)
+        } finally {
+            file.delete()
+        }
+    }
+}

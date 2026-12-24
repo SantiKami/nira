@@ -1,0 +1,412 @@
+package app.nira.browser
+
+import androidx.compose.ui.test.onAllNodesWithTag
+import android.content.Intent
+import android.media.AudioManager
+import android.media.MediaExtractor
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import app.nira.browser.download.Job
+import app.nira.browser.download.JobState
+import app.nira.browser.download.Kind
+import app.nira.browser.play.PagePlayService
+import app.nira.browser.play.PlaybackService
+import app.nira.browser.ui.Lookup
+import app.nira.browser.ui.Place
+import app.nira.browser.ui.Question
+import app.nira.browser.update.AppUpdate
+import app.nira.browser.web.Tab
+import org.json.JSONTokener
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class PhoneTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val site = Site()
+    private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    private val app = InstrumentationRegistry.getInstrumentation().targetContext.nira
+    private val state get() = rule.activity.state
+    private val tab: Tab get() = state.browser.current
+
+    @Before fun setUp() {
+        device.executeShellCommand("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
+        app.settings.shieldsOn = true
+        until("shields") { app.shields.ready }
+        ui { state.browser.closeAll(); state.browse() }
+    }
+
+    @After fun tearDown() { app.downloads.jobs.value.forEach { app.downloads.remove(it.id, true) }; site.close() }
+
+    private fun <T> ui(f: () -> T): T = rule.runOnUiThread(f)
+
+    private fun until(what: String, seconds: Int = 30, ok: () -> Boolean) {
+        val end = System.currentTimeMillis() + seconds * 1000
+        while (!ui(ok)) { if (System.currentTimeMillis() > end) throw AssertionError("waited for: $what; jobs=${app.downloads.jobs.value}; asked=${site.asked}"); Thread.sleep(100) }
+    }
+
+    private fun open(path: String, html: String? = null, root: String = site.root) {
+        html?.let { site.pages[path] = "<!doctype html><meta name=viewport content='width=device-width'><title>T</title>$it" }
+        ui { state.open(root + path) }
+        until("page $path") { tab.url == root + path && tab.title.isNotEmpty() && tab.progress == 1f }
+    }
+
+    private fun js(code: String): Any? {
+        val answer = CompletableFuture<String>()
+        ui { tab.web!!.evaluateJavascript(code) { answer.complete(it) } }
+        return JSONTokener(answer.get(10, TimeUnit.SECONDS)).nextValue()
+    }
+
+    private fun tapPage() { rule.waitForIdle(); device.click(device.displayWidth / 2, device.displayHeight / 2) }
+    private val everywhere = "style='position:fixed;top:0;left:0;right:0;bottom:0;background:#9cf'"
+
+    // ---------- Browsing ----------
+
+    @Test fun typesAnAddressAndOpensIt() {
+        site.pages["/hello"] = "<title>Hello</title><h1>Hello</h1>"
+        rule.onNodeWithTag("search").performClick()
+        rule.onNodeWithTag("addressField").performTextReplacement(site.root + "/hello")
+        rule.onNodeWithTag("addressField").performImeAction()
+        until("title") { tab.title == "Hello" }
+        rule.onNodeWithTag("address").assertIsDisplayed()
+        until("history") { app.db.history(5).any { it.url.endsWith("/hello") } }
+    }
+
+    @Test fun backGoesThroughPagesThenHome() {
+        open("/one", "1"); open("/two", "2")
+        until("can go back") { tab.canBack }
+        rule.waitForIdle()
+        ui { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        until("first page") { tab.url.endsWith("/one") && !tab.canBack }
+        rule.waitForIdle()
+        ui { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        until("home") { tab.isHome }
+        rule.onNodeWithTag("search").assertIsDisplayed()
+    }
+
+    @Test fun tabsSurviveBeingRecreated() {
+        open("/keep", "keep")
+        rule.activityRule.scenario.recreate()
+        until("same page") { tab.url.endsWith("/keep") }
+        until("page loaded again") { tab.web != null && tab.progress == 1f }
+    }
+
+    @Test fun otherTabsGiveTheirMemoryBack() {
+        open("/one", "one")
+        val first = tab
+        ui { state.browser.add("${site.root}/one", after = first) }
+        until("second tab") { tab !== first && tab.web != null && tab.progress == 1f }
+        ui { rule.activity.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) }
+        assertNull(first.web); assertNotNull(tab.web)
+        ui { state.browser.select(first) }
+        until("first tab is back") { first.web?.progress == 100 && first.url.endsWith("/one") }
+    }
+
+    @Test fun explainsWhenNothingAnswers() {
+        ui { state.open("http://127.0.0.1:1/") }
+        until("problem") { tab.problem != null }
+        rule.onNodeWithText(rule.activity.getString(R.string.retry)).assertIsDisplayed()
+    }
+
+    // ---------- Protection ----------
+
+    private val adPage = "<div class='adsbygoogle-wrapper' id=ad style='height:50px'>AD</div><p id=ok>text</p>" +
+        "<script>r={};function t(n,u){fetch(u,{mode:'no-cors'}).then(x=>r[n]=x.type,()=>r[n]='failed')}t('own','/clip.mp4')</script>" +
+        "<script src='https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js'></script><img src='https://securepubads.g.doubleclick.net/x.gif'>"
+
+    @Test fun blocksAdsAndHidesTheirSpace() {
+        // The lists leave plain "localhost" and 127.0.0.1 alone, so pretend to be a named site.
+        app.settings.httpsFirst = false
+        try { open("/ads", adPage, site.root.replace("127.0.0.1", "news.localhost")) } finally { app.settings.httpsFirst = true }
+        until("blocked") { tab.blocked >= 2 }
+        assertTrue(tab.blockedHosts.toString(), tab.blockedHosts.any { "googlesyndication" in it })
+        val end = System.currentTimeMillis() + 10_000
+        while (js("getComputedStyle(document.getElementById('ad')).display") != "none" && System.currentTimeMillis() < end) Thread.sleep(200)
+        assertEquals("none", js("getComputedStyle(document.getElementById('ad')).display"))
+        assertEquals("block", js("getComputedStyle(document.getElementById('ok')).display"))
+        assertTrue("own files still load", "/clip.mp4" in site.asked)
+    }
+
+    /** Needs the internet: fetches the real lists and compiles them on the phone. */
+    @Test fun listsUpdateOnThePhone() {
+        app.shields.update()
+        assertEquals("", app.shields.check("https://pagead2.googlesyndication.com/pagead/js/a.js", "https://news.example/", listOf("script")))
+        assertNull(app.shields.check("https://news.example/app.js", "https://news.example/", listOf("script")))
+        assertTrue(app.settings.shieldsUpdatedAt > 0)
+        app.shields.start() // the saved copy loads again after a restart
+        assertTrue(app.shields.ready)
+    }
+
+    @Test fun shieldsCanBeTurnedOffForOneSite() {
+        app.settings.shieldsOffHosts += "127.0.0.1"
+        try { open("/ads", adPage); Thread.sleep(1500); assertEquals(0, tab.blocked) } finally { app.settings.shieldsOffHosts -= "127.0.0.1" }
+    }
+
+    @Test fun pageCannotJumpToAStoreByItself() {
+        open("/jump", "<p>x</p><script>setTimeout(()=>location='market://details?id=evil',200);setTimeout(()=>location='intent://a#Intent;scheme=x;package=evil;end',500)</script>")
+        Thread.sleep(2000)
+        assertNull(state.question)
+        assertTrue(tab.url.endsWith("/jump"))
+        assertEquals(app.packageName, device.currentPackageName)
+    }
+
+    @Test fun tappedStoreLinkAsksFirst() {
+        open("/tap", "<a href='market://details?id=x' $everywhere>Continue</a>")
+        tapPage()
+        until("question") { state.question is Question.Install }
+        rule.onNodeWithText(rule.activity.getString(R.string.stay)).performClick()
+        until("closed") { state.question == null }
+        assertEquals(app.packageName, device.currentPackageName)
+    }
+
+    @Test fun popupsNeedARealTap() {
+        open("/pop", "<div onclick=\"window.open('/child')\" $everywhere>open</div><script>window.open('/ad1');setTimeout(()=>window.open('/ad2'),300)</script>")
+        site.pages["/child"] = "<title>Child</title>c"
+        Thread.sleep(1200)
+        assertEquals(1, state.browser.tabs.size)
+        assertFalse(site.asked.any { it.startsWith("/ad") })
+        tapPage()
+        until("child tab") { state.browser.tabs.size == 2 && tab.title == "Child" }
+    }
+
+    @Test fun appFilesAreNeverSavedSilently() {
+        open("/apk", "<p>x</p><script>setTimeout(()=>location='/tool.apk',200)</script>")
+        until("warning") { state.question is Question.AppFile }
+        assertTrue(app.downloads.jobs.value.isEmpty())
+        rule.onNodeWithText(rule.activity.getString(R.string.apk_drop)).performClick()
+        until("closed") { state.question == null }
+        assertTrue(app.downloads.jobs.value.isEmpty())
+    }
+
+    @Test fun appPretendingToBeAPdfIsRefused() {
+        val job = app.downloads.add("${site.root}/report.pdf", "report.pdf", Kind.FILE, mime = "application/pdf")
+        until("refused") { app.downloads.get(job.id)?.state == JobState.FAILED }
+        assertNull(app.downloads.get(job.id)?.uri)
+    }
+
+    // ---------- Downloads ----------
+
+    private fun finish(job: Job, seconds: Int = 90): Job {
+        until("download", seconds) { app.downloads.get(job.id)!!.state.let { it == JobState.DONE || it == JobState.FAILED } }
+        return app.downloads.get(job.id)!!.also { assertEquals(it.error, JobState.DONE, it.state) }
+    }
+
+    private fun facts(job: Job, key: Int) = MediaMetadataRetriever().run { setDataSource(app, Uri.parse(job.uri)); extractMetadata(key) }
+
+    private fun look(): Lookup.Ready {
+        until("lookup", 90) { state.lookup !is Lookup.Working }
+        return (state.lookup as? Lookup.Ready) ?: throw AssertionError("lookup: ${state.lookup}")
+    }
+
+    @Test fun savesAVideoFromAPageToTheGallery() {
+        open("/video", "<video src='/clip.mp4' controls muted></video>")
+        until("video noticed") { tab.hasVideo }
+        rule.onNodeWithText(rule.activity.getString(R.string.save_video)).performClick()
+        val found = look()
+        assertEquals(1, found.items.size)
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("download")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("download").performClick()
+        until("download list") { state.place == Place.DOWNLOADS && app.downloads.jobs.value.size == 1 }
+        val job = finish(app.downloads.jobs.value.single())
+        assertEquals("yes", facts(job, MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO))
+        assertEquals("yes", facts(job, MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
+        app.contentResolver.query(Uri.parse(job.uri), arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING), null, null, null)!!.use {
+            assertTrue(it.moveToFirst()); assertEquals("Movies/Nira/", it.getString(0)); assertEquals(0, it.getInt(1))
+        }
+        app.downloads.remove(job.id, withFile = true)
+        app.contentResolver.query(Uri.parse(job.uri), null, null, null, null)!!.use { assertEquals("file deleted too", 0, it.count) }
+    }
+
+    @Test fun savesTheChosenQualityOfAStream() {
+        state.let { ui { it.lookFor("${site.root}/hls/master.m3u8") } }
+        val m = look().items.single()
+        assertEquals(listOf(720, 360), m.videos.map { it.label })
+        val job = finish(app.downloads.add(m.source, "stream", Kind.VIDEO, height = 360, referer = m.referer))
+        assertEquals("360", facts(job, MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT))
+        assertTrue(facts(job, MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toInt() in 5000..7000)
+    }
+
+    private fun tracks(job: Job) = MediaExtractor().run {
+        setDataSource(app, Uri.parse(job.uri), null)
+        (0 until trackCount).map { getTrackFormat(it) }.also { release() }
+    }
+
+    /** One language is there, the other is listed but missing: the video still arrives, with what there was. */
+    @Test fun savesSubtitlesInsideTheVideo() {
+        ui { state.lookFor("${site.root}/hls/subs.m3u8") }
+        val m = look().items.single()
+        assertEquals(listOf("th", "en"), m.subs.map { it.lang })
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("more")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("more").performClick()
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("subs")).fetchSemanticsNodes().isNotEmpty() }
+        val job = finish(app.downloads.add(m.source, "subs", Kind.VIDEO, height = 360, referer = m.referer, subs = "en,th"))
+        val found = tracks(job).map { it.getString("mime") to it.getString("language") }
+        assertTrue("$found", found.any { it.first!!.startsWith("video/") } && found.any { it.first!!.startsWith("audio/") })
+        assertEquals("$found", listOf("eng"), found.filter { it.first!!.startsWith("text/") || it.first == "application/x-subrip" }.map { it.second })
+    }
+
+    // ---------- Updates ----------
+
+    /** The real thing, from the internet: whatever comes in has to work here. */
+    @Test fun videoToolUpdatesItself() {
+        app.media.update()
+        assertTrue("${app.settings.toolCheckedAt}", System.currentTimeMillis() - app.settings.toolCheckedAt < 60_000)
+        assertTrue(app.media.version(), Regex("20\\d\\d\\.\\d\\d").containsMatchIn(app.media.version()))
+        assertTrue(app.media.look("${site.root}/hls/master.m3u8", null).isNotEmpty())
+    }
+
+    @Test fun brokenVideoToolIsPutBack() {
+        app.media.prepare()
+        val good = app.media.tool.readBytes()
+        assertFalse(app.media.update { app.media.tool.writeText("import nothing_like_this"); true })
+        assertArrayEquals(good, app.media.tool.readBytes())
+        assertThrows(java.io.IOException::class.java) { app.media.update { app.media.tool.delete(); throw java.io.IOException("cut off") } }
+        assertArrayEquals(good, app.media.tool.readBytes())
+        app.media.forget()
+        assertTrue(app.media.look("${site.root}/hls/master.m3u8", null).isNotEmpty())
+    }
+
+    @Test fun asksOnceToKeepItselfUpToDate() {
+        org.junit.Assume.assumeFalse(app.appUpdate.allowed)
+        assertTrue(app.appUpdate.possible)
+        ui { app.settings.installAsked = false }
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("allowUpdates").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(app.getString(R.string.later)).performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("allowUpdates").fetchSemanticsNodes().isEmpty() }
+        rule.activityRule.scenario.recreate()
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("allowUpdates").fetchSemanticsNodes().size)
+    }
+
+    @Test fun refusesAnUpdateThatIsNotOurs() {
+        val me = InstrumentationRegistry.getInstrumentation().context.packageCodePath // signed by us, but another app
+        val apk = java.io.File(me).readBytes()
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
+        fun offer(sum: String): Throwable? {
+            val abi = android.os.Build.SUPPORTED_ABIS[0]
+            site.pages["/nira.json"] = """{"versionCode":99,"versionName":"9","apk":{"$abi":{"url":"${site.root}/new.apk","sha256":"$sum"}}}"""
+            site.files["/new.apk"] = apk
+            val update = AppUpdate(app, "${site.root}/nira.json")
+            return runCatching { update.check() }.exceptionOrNull().also { assertNull(update.ready) }
+        }
+        assertTrue(offer("00").toString(), "announced" in offer("00")!!.message!!)
+        assertTrue(offer(sha).toString(), "signed" in offer(sha)!!.message!!)
+    }
+
+    // ---------- In the background ----------
+
+    private val sound get() = app.getSystemService(AudioManager::class.java)
+    private val time get() = (js("document.querySelector('video').currentTime") as Number).toDouble()
+
+    private fun playPageAndLeave() {
+        open("/play", "<video src='/clip.mp4' loop playsinline></video><div onclick=\"document.querySelector('video').play()\" $everywhere>play</div>")
+        tapPage()
+        until("page plays") { true }; Thread.sleep(1500)
+        assertTrue("playing", time > 0.3)
+        device.pressHome()
+        Thread.sleep(2500)
+    }
+
+    @Test fun pageKeepsPlayingInTheBackground() {
+        // The test runner knows an activity by its intent, so come back with the same one.
+        val again = ui { Intent(rule.activity.intent).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        playPageAndLeave()
+        assertNotNull("kept", PagePlayService.tab)
+        val before = time; Thread.sleep(2000)
+        assertTrue("still running", time != before && js("document.visibilityState") == "visible")
+        device.executeShellCommand("cmd media_session dispatch pause"); Thread.sleep(1500)
+        assertEquals(true, js("document.querySelector('video').paused"))
+        device.executeShellCommand("cmd media_session dispatch play"); Thread.sleep(1500)
+        assertEquals(false, js("document.querySelector('video').paused"))
+        val page = ui { tab.web!! }
+        app.startActivity(again)
+        Thread.sleep(3000)
+        assertNull("let go when back", PagePlayService.tab)
+        val paused = CompletableFuture<String>()
+        page.post { page.evaluateJavascript("document.querySelector('video').paused") { paused.complete(it) } }
+        assertEquals("plays on in front", "false", paused.get(10, TimeUnit.SECONDS))
+    }
+
+    @Test fun pageStopsWhenBackgroundPlayIsOff() {
+        app.settings.playOn = false
+        try {
+            playPageAndLeave()
+            assertNull(PagePlayService.tab)
+            assertEquals("hidden", js("document.visibilityState"))
+        } finally { app.settings.playOn = true }
+    }
+
+    @Test fun savedFileKeepsPlayingWithTheScreenOff() {
+        val job = finish(app.downloads.add("${site.root}/clip.mp4", "clip", Kind.VIDEO))
+        ui { PlayerActivity.play(rule.activity, job) }
+        until("sound") { PlaybackService.running && sound.isMusicActive }
+        try {
+            device.sleep(); Thread.sleep(2500)
+            assertTrue("sound with the screen off", PlaybackService.running && sound.isMusicActive)
+        } finally { device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard") }
+        Thread.sleep(1500)
+        device.pressBack()
+        until("back ends a video") { !sound.isMusicActive }
+    }
+
+    @Test fun savesSoundWithOneTap() {
+        ui { state.lookFor("${site.root}/hls/master.m3u8") }
+        look()
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("downloadAudio")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("downloadAudio").performClick()
+        until("download list") { app.downloads.jobs.value.size == 1 }
+        val job = finish(app.downloads.jobs.value.single())
+        assertEquals(Kind.AUDIO, job.kind)
+        assertNull(facts(job, MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO))
+    }
+
+    @Test fun savesSoundAsMp3() {
+        val job = finish(app.downloads.add("${site.root}/clip.mp4", "เพลง/ทดสอบ: 1", Kind.AUDIO, audio = "mp3"))
+        assertEquals("audio/mpeg", facts(job, MediaMetadataRetriever.METADATA_KEY_MIMETYPE))
+        assertNull(facts(job, MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO))
+    }
+
+    @Test fun pausedFileContinuesWhereItStopped() {
+        val job = app.downloads.add("${site.root}/big.zip", "big.zip", Kind.FILE, mime = "application/zip")
+        until("some data") { app.downloads.get(job.id)!!.done > 500_000 }
+        app.downloads.pause(job.id)
+        Thread.sleep(800)
+        val had = app.downloads.dir(job.id).listFiles()!!.single().length()
+        assertTrue("$had", had in 500_000..5_500_000)
+        app.downloads.resume(job.id)
+        val done = finish(job)
+        assertTrue("asked=${site.asked}", site.asked.any { it == "/big.zip@$had" })
+        assertArrayEquals(site.big, app.contentResolver.openInputStream(Uri.parse(done.uri))!!.use { it.readBytes() })
+    }
+
+    @Test fun saysSoWhenThereIsNoVideo() {
+        site.pages["/plain"] = "<title>Plain</title>nothing"
+        ui { state.lookFor("${site.root}/plain") }
+        until("answer", 90) { state.lookup is Lookup.Failed }
+        assertNotNull((state.lookup as Lookup.Failed).why)
+    }
+}

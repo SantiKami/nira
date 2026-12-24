@@ -1,0 +1,394 @@
+package app.nira.browser.web
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.AudioManager
+import android.net.http.SslError
+import android.os.Bundle
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.nira.browser.nira
+import app.nira.browser.play.PagePlayService
+import app.nira.browser.play.PlaybackService
+import app.nira.browser.shields.Shields
+import app.nira.browser.shields.strings
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.concurrent.ConcurrentHashMap
+
+enum class PageProblem { OFFLINE, NOT_SECURE, NO_HTTPS, CRASHED, OTHER }
+
+/** One browser tab. The WebView is created the first time a page is needed. */
+class Tab(private val host: Host, start: String = "", startTitle: String = "") {
+    /** What a tab needs from the screen around it. */
+    interface Host {
+        val activity: androidx.activity.ComponentActivity
+        fun leave(tab: Tab, what: Leave)
+        fun download(tab: Tab, url: String, name: String, mime: String, size: Long)
+        fun newTab(from: Tab): Tab
+        fun close(tab: Tab)
+        fun pickFiles(params: WebChromeClient.FileChooserParams, done: ValueCallback<Array<Uri>>): Boolean
+        fun fullscreen(view: View?, callback: WebChromeClient.CustomViewCallback?)
+        fun visited(url: String, title: String)
+        fun popupBlocked()
+    }
+
+    val id = nextId++
+    var url by mutableStateOf(start); private set
+    var title by mutableStateOf(startTitle); private set
+    var icon by mutableStateOf<Bitmap?>(null); private set
+    var progress by mutableFloatStateOf(1f); private set
+    var canBack by mutableStateOf(false); private set
+    var canForward by mutableStateOf(false); private set
+    var problem by mutableStateOf<PageProblem?>(null); private set
+    var blocked by mutableIntStateOf(0); private set
+    val blockedHosts = mutableStateListOf<String>()
+    val media = mutableStateListOf<FoundMedia>()
+    var desktop by mutableStateOf(false); private set
+    var web by mutableStateOf<WebView?>(null); private set
+
+    val isHome get() = url.isEmpty()
+    val secure get() = url.startsWith("https://")
+    /** True when there's something here worth offering to save. */
+    val hasVideo get() = !isHome && problem == null && (media.isNotEmpty() || MediaFinder.isVideoPage(url))
+
+    /** Read from WebView's network threads, so kept apart from the Compose state. */
+    @Volatile private var pageUrl = start
+    private val seenMedia = ConcurrentHashMap.newKeySet<String>()
+    private var saved: Bundle? = null
+    private var startScript: ScriptHandler? = null
+    private var cosmetics: Shields.Cosmetics? = null
+    private var allowHttp = HashSet<String>()
+    /** The counts already belong to the page about to start: its first requests can beat onPageStarted. */
+    private var counted = false
+
+    private val shields get() = host.activity.nira.shields
+    private val settings get() = host.activity.nira.settings
+
+    fun open(address: String) {
+        val target = if (settings.httpsFirst && UrlTools.host(address) !in allowHttp) UrlTools.upgrade(address) else address
+        val w = view() // first, so begin() can give it the site's rules
+        begin(target)
+        w.loadUrl(target)
+    }
+
+    /** Wakes a tab restored from last time or put to sleep to save memory. */
+    fun wake() {
+        if (isHome || web != null) return
+        val state = saved
+        saved = null
+        if (state == null) return open(url)
+        val w = view()
+        begin(url)
+        if (w.restoreState(state) == null) open(url)
+    }
+
+    fun sleep() {
+        val w = web ?: return
+        saved = Bundle().also { w.saveState(it) }
+        drop()
+    }
+
+    fun home() { url = ""; pageUrl = ""; title = ""; problem = null; icon = null; drop(); saved = null; canBack = false; canForward = false }
+    fun back() { problem = null; web?.goBack() }
+    fun forward() { problem = null; web?.goForward() }
+    fun reload() { val w = web; if (w == null || problem == PageProblem.CRASHED) { problem = null; open(url) } else { problem = null; forget(); counted = true; w.reload() } }
+    fun stop() { web?.stopLoading() }
+    fun find(text: String) { if (text.isEmpty()) web?.clearMatches() else web?.findAllAsync(text) }
+    fun findNext(forward: Boolean) { web?.findNext(forward) }
+    fun pauseMedia() { web?.evaluateJavascript(PageScripts.PAUSE_MEDIA, null) }
+    fun playMedia() { web?.evaluateJavascript(PageScripts.PLAY_MEDIA, null) }
+
+    fun askPlaying(answer: (Boolean) -> Unit) {
+        val w = web ?: return answer(false)
+        w.evaluateJavascript(PageScripts.IS_PLAYING) {
+            // Players embedded from another site can't be asked, but the phone knows whether there is sound.
+            answer(it == "2" || it == "1" && !PlaybackService.running && host.activity.getSystemService(AudioManager::class.java).isMusicActive)
+        }
+    }
+
+    private val inFront get() = host.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+    /** Tells the page it is out of sight, after having kept that from it. */
+    fun rest() { (web as? PageView)?.hide() }
+
+    /**
+     * Pages stop their sound when they learn they are hidden. If one is playing when the app is left,
+     * it isn't told, and [PagePlayService] keeps the app awake.
+     */
+    private inner class PageView(context: Context) : WebView(context) {
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            // Android hides the window a moment before it says that the activity stopped.
+            val left = visibility != VISIBLE && !inFront
+            if (!left || web !== this || !this@Tab.settings.playOn) return super.onWindowVisibilityChanged(visibility)
+            askPlaying { playing ->
+                // Back already? Then there is nothing to do.
+                if (inFront || web !== this) return@askPlaying
+                if (playing) PagePlayService.keep(host.activity, this@Tab) else hide()
+            }
+        }
+
+        fun hide() { if (!inFront) super.onWindowVisibilityChanged(GONE) }
+    }
+
+    fun acceptHttp() { allowHttp += UrlTools.host(url); val plain = "http://" + url.substringAfter("://"); begin(plain); view().loadUrl(plain) }
+
+    fun showDesktop(on: Boolean) {
+        desktop = on
+        web?.settings?.let { agent(it) }
+        reload()
+    }
+
+    fun destroy() = drop()
+
+    private fun drop() {
+        if (PagePlayService.tab === this) PagePlayService.letGo(host.activity)
+        web?.run { stopLoading(); (parent as? ViewGroup)?.removeView(this); destroy() }
+        web = null
+        startScript = null
+    }
+
+    private fun view() = web ?: make().also { web = it }
+
+    private fun forget() { blocked = 0; blockedHosts.clear(); media.clear(); seenMedia.clear() }
+
+    /** Called on the main thread as soon as we know which page comes next. */
+    private fun begin(next: String) {
+        val siteChanged = UrlTools.host(next) != UrlTools.host(pageUrl)
+        url = next
+        pageUrl = next
+        problem = null
+        forget()
+        counted = true
+        web?.let { w ->
+            CookieManager.getInstance().setAcceptThirdPartyCookies(w, !shields.enabledFor(next))
+            if (siteChanged || startScript == null) prepareSite(w, next)
+        }
+    }
+
+    /** Loads the site's own ad rules before its first line of code runs. */
+    private fun prepareSite(w: WebView, next: String) {
+        startScript?.remove()
+        startScript = null
+        cosmetics = shields.cosmetics(next)
+        val script = cosmetics?.let { PageScripts.scriptlets(it, UrlTools.host(next)) } ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            startScript = WebViewCompat.addDocumentStartJavaScript(w, script, setOf("*"))
+        }
+    }
+
+    private fun agent(s: WebSettings) {
+        val normal = WebSettings.getDefaultUserAgent(host.activity).replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+        s.userAgentString = if (desktop) normal.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)").replace(" Mobile", "") else normal
+        s.useWideViewPort = true
+        s.loadWithOverviewMode = true
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun make(): WebView = PageView(host.activity).apply {
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            allowFileAccess = false
+            allowContentAccess = false
+            setGeolocationEnabled(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mediaPlaybackRequiresUserGesture = true
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, false)
+            agent(this)
+        }
+        webViewClient = Client()
+        webChromeClient = Chrome()
+        setDownloadListener { link, _, disposition, mime, length ->
+            val name = android.webkit.URLUtil.guessFileName(link, disposition, mime)
+            // Answering "download" ends the page load, so the bar must not hang.
+            this@Tab.progress = 1f
+            host.download(this@Tab, link, name, mime.orEmpty(), length)
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, !shields.enabledFor(url.orEmpty()))
+    }
+
+    private fun sync(w: WebView) { canBack = w.canGoBack(); canForward = w.canGoForward() }
+
+    private fun noteBlocked(link: String) = host.activity.runOnUiThread {
+        blocked++
+        settings.blockedTotal++
+        val h = UrlTools.host(link)
+        if (h !in blockedHosts && blockedHosts.size < 60) blockedHosts += h
+    }
+
+    private fun noteMedia(link: String, page: String) {
+        val found = MediaFinder.match(link, page) ?: return
+        if (seenMedia.add(link.substringBefore('?'))) host.activity.runOnUiThread { if (page == pageUrl && media.size < 20) media += found }
+    }
+
+    private fun lookAtPage(w: WebView) {
+        val page = pageUrl
+        w.evaluateJavascript(PageScripts.LOOK) { answer ->
+            val o = runCatching { JSONObject(answer) }.getOrNull() ?: return@evaluateJavascript
+            o.optJSONArray("v")?.strings()?.forEach { noteMedia(it, page) }
+            val c = cosmetics?.takeIf { !it.skipGeneric } ?: return@evaluateJavascript
+            val classes = o.optJSONArray("c") ?: JSONArray()
+            val ids = o.optJSONArray("i") ?: JSONArray()
+            if (classes.length() + ids.length() > 0) PageScripts.hide(shields.generic(classes, ids, c.exceptions))?.let { w.evaluateJavascript(it, null) }
+        }
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val link = request.url.toString()
+            if (!request.isForMainFrame) return !UrlTools.isWeb(link) && !link.startsWith("about:")
+            // A redirect right after a tap still counts as the tap's result only for ordinary pages.
+            val tapped = request.hasGesture() && !request.isRedirect
+            // Someone already reading a store's website may keep reading it.
+            val what = LeaveRules.decide(link, tapped || UrlTools.isWeb(link) && LeaveRules.isStore(pageUrl))
+            if (what is Leave.Web && what.url == link) {
+                val better = if (settings.httpsFirst && UrlTools.host(link) !in allowHttp) UrlTools.upgrade(link) else link
+                if (better != link) { open(better); return true }
+                begin(link)
+                return false
+            }
+            if (what is Leave.Web) open(what.url) else host.leave(this@Tab, what)
+            return true
+        }
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val link = request.url.toString()
+            if (request.isForMainFrame || !UrlTools.isWeb(link)) return null
+            val page = pageUrl
+            val kinds = RequestKind.guess(link, request.requestHeaders["Accept"], false)
+            val verdict = shields.check(link, page, kinds)
+            if (verdict == null) { noteMedia(link, page); return null }
+            noteBlocked(link)
+            return answer(verdict)
+        }
+
+        private fun answer(verdict: String): WebResourceResponse {
+            val open = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store")
+            if (verdict.startsWith("data:")) {
+                val head = verdict.substring(5).substringBefore(',')
+                val body = verdict.substringAfter(',')
+                val bytes = if (head.endsWith(";base64")) Base64.decode(body, Base64.DEFAULT) else Uri.decode(body).toByteArray()
+                return WebResourceResponse(head.substringBefore(';').ifEmpty { "text/plain" }, "utf-8", 200, "OK", open, ByteArrayInputStream(bytes))
+            }
+            return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", open, ByteArrayInputStream(ByteArray(0)))
+        }
+
+        override fun onPageStarted(view: WebView, link: String, favicon: Bitmap?) {
+            // An error page reports the address that failed; keep showing our own message for it.
+            if (problem != null && link == url) return
+            if (link != pageUrl) begin(link)
+            url = link
+            if (counted) counted = false else forget()
+            icon = null
+            progress = 0.05f
+            cosmetics?.let { c ->
+                PageScripts.scriptlets(c, UrlTools.host(link))?.let { view.evaluateJavascript(it, null) }
+                PageScripts.hide(c.hide)?.let { view.evaluateJavascript(it, null) }
+            }
+            sync(view)
+        }
+
+        override fun onPageCommitVisible(view: WebView, link: String) = lookAtPage(view)
+
+        override fun onPageFinished(view: WebView, link: String) {
+            progress = 1f
+            sync(view)
+            if (problem != null) return
+            lookAtPage(view)
+            for (wait in longArrayOf(1500, 4000, 9000)) view.postDelayed({ if (web === view && url == link) lookAtPage(view) }, wait)
+            if (UrlTools.isWeb(link)) host.visited(link, view.title.orEmpty())
+        }
+
+        /** Also fires when a site such as YouTube changes page without loading a new one. */
+        override fun doUpdateVisitedHistory(view: WebView, link: String, isReload: Boolean) {
+            if (link != url && UrlTools.isWeb(link) && problem == null) { url = link; pageUrl = link; media.clear(); seenMedia.clear() }
+            sync(view)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (!request.isForMainFrame) return
+            val failed = request.url.toString()
+            url = failed
+            val wasUpgraded = failed.startsWith("https://") && settings.httpsFirst
+            problem = when (error.errorCode) {
+                ERROR_HOST_LOOKUP -> PageProblem.OFFLINE
+                ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE, ERROR_TIMEOUT -> if (wasUpgraded) PageProblem.NO_HTTPS else PageProblem.OFFLINE
+                else -> PageProblem.OTHER
+            }
+            progress = 1f
+        }
+
+        /** Never "continue anyway": a bad certificate means someone may be listening in. */
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            if (UrlTools.host(error.url) == UrlTools.host(pageUrl)) { problem = PageProblem.NOT_SECURE; progress = 1f }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (web === view) { drop(); problem = PageProblem.CRASHED; progress = 1f }
+            return true
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, value: Int) { progress = if (value >= 100) 1f else maxOf(0.05f, value / 100f) }
+        override fun onReceivedTitle(view: WebView, text: String?) { if (problem == null) title = text.orEmpty() }
+        override fun onReceivedIcon(view: WebView, bitmap: Bitmap?) { icon = bitmap }
+
+        /** Pop-ups open only from a real tap; the rest are dropped. */
+        override fun onCreateWindow(view: WebView, dialog: Boolean, tapped: Boolean, message: Message): Boolean {
+            if (!tapped) { host.popupBlocked(); return false }
+            val tab = host.newTab(this@Tab)
+            (message.obj as WebView.WebViewTransport).webView = tab.view()
+            message.sendToTarget()
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView) = host.close(this@Tab)
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) = host.fullscreen(view, callback)
+        override fun onHideCustomView() = host.fullscreen(null, null)
+        override fun onShowFileChooser(w: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams) = host.pickFiles(params, done)
+
+        // This app holds no camera, microphone or location access, so there is nothing to grant.
+        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) = callback.invoke(origin, false, false)
+        override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    }
+
+    private companion object { var nextId = 1L }
+}

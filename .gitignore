@@ -1,0 +1,9 @@
+/tools/
+/native/target/
+build/
+.gradle/
+.kotlin/
+local.properties
+*.jks
+keystore.properties
+/release/

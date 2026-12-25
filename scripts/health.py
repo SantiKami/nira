@@ -17,7 +17,7 @@ def dep(name):
 
 def filter_list(url):
     size = len(get(url))
-    return size > 1000, f'{size/1e6:.1f} MB', ''
+    return size > 500, f'{size/1e6:.1f} MB', ''
 def maven(base, name):
     group, art = name.split(':')
     xml = get(f"{base}/{group.replace('.', '/')}/{art}/maven-metadata.xml").decode()

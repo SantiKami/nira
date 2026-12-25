@@ -1,0 +1,9 @@
+! Title: Nira
+! What the public lists don't cover. Phones fetch this file from the main branch every few days: a repair here needs no new version of the app.
+
+! Facebook: "open in the app", as a button at the top and as a sheet over the page, of which there are two kinds.
+! Their boxes are also used for other things, so they go only while they hold that button. The second kind also stops the page from scrolling.
+m.facebook.com##[data-log-comp-type="navbar:open_app"]
+m.facebook.com##.fixed-container.bottom:has([role="button"]:is([aria-label^="Open app" i], [aria-label^="Open Facebook" i], [aria-label^="Open in app" i], [aria-label^="Open on app" i], [aria-label^="Use app" i], [aria-label^="Get app" i], [aria-label^="เปิดแอพ"], [aria-label^="เปิดแอป"], [aria-label^="เปิด Facebook"], [aria-label^="เปิดในแอ"], [aria-label^="ใช้แอ"]))
+m.facebook.com##[role="dialog"] div:has(> [role="dialog"][aria-modal="true"] [role="button"]:is([aria-label^="Open app" i], [aria-label^="Open Facebook" i], [aria-label^="Open in app" i], [aria-label^="Open on app" i], [aria-label^="Use app" i], [aria-label^="Get app" i], [aria-label^="เปิดแอพ"], [aria-label^="เปิดแอป"], [aria-label^="เปิด Facebook"], [aria-label^="เปิดในแอ"], [aria-label^="ใช้แอ"]))
+m.facebook.com##+js(remove-attr, style, html:has([role="dialog"] div > [role="dialog"][aria-modal="true"] [role="button"]:is([aria-label^="Open app" i]\, [aria-label^="Open Facebook" i]\, [aria-label^="Open in app" i]\, [aria-label^="Open on app" i]\, [aria-label^="Use app" i]\, [aria-label^="Get app" i]\, [aria-label^="เปิดแอพ"]\, [aria-label^="เปิดแอป"]\, [aria-label^="เปิด Facebook"]\, [aria-label^="เปิดในแอ"]\, [aria-label^="ใช้แอ"])), stay)

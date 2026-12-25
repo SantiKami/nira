@@ -13,4 +13,4 @@ for t in "aarch64-linux-android arm64-v8a aarch64-linux-android29" "armv7-linux-
 done
 unset RUSTFLAGS
 A=../app/src/main/assets/shields
-cargo run --release --bin compile-lists -- $A/engine.dat ../filters/*.txt
+cargo run --release --bin compile-lists -- $A/engine.dat ../filters/*.txt $A/nira.txt

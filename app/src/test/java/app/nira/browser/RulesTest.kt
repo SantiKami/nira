@@ -250,4 +250,10 @@ class RulesTest {
         // Not enough to go by: the site is asked, as before.
         listOf(page("LOGIN_REQUIRED"), page(live = true), page(sound = false), "null", null).forEach { assertEquals(null, PageInfo.read(it, "https://m.youtube.com/watch?v=x", "th")) }
     }
+
+    @Test fun signInPageIsNoBlockList() {
+        fun list(text: String) = java.io.File.createTempFile("list", ".txt").run { writeText(text); app.nira.browser.shields.Shields.isList(this).also { delete() } }
+        assertTrue(list("! Title: Nira\n||ads.example^")); assertTrue(list("[Adblock Plus 2.0]\n! x"))
+        assertFalse(list("\n  <!DOCTYPE html><title>Wi-Fi</title>")); assertFalse(list(""))
+    }
 }

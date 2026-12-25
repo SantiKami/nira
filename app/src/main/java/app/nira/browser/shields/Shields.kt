@@ -22,17 +22,34 @@ class Shields(private val context: Context, private val settings: Settings) {
 
     private val lock = ReentrantReadWriteLock()
     private var engine = 0L
-    private val custom = File(context.filesDir, "shields-${BuildConfig.VERSION_CODE}.dat")
+    // What this phone fetched since the last version of the app. Any of it can be missing or broken: what came with the app then takes its place.
+    private val mine = "${BuildConfig.VERSION_CODE}"
+    private val custom = File(context.filesDir, "shields-$mine.dat")
+    /** The last good copy of every list, for the day one of them can't be had. */
+    private val copies = File(context.filesDir, "lists-$mine")
+    private val helpers get() = context.filesDir.listFiles { f -> f.name.startsWith("helpers-$mine-") && f.name.endsWith(".dat") }?.maxByOrNull { it.lastModified() }
 
     val ready get() = lock.read { engine != 0L }
 
     /** Slow (reads ~12 MB): call from a background thread. */
     fun start() {
         // Lists compiled by an earlier version of the app are of no use to this one.
-        context.filesDir.listFiles { f -> f.name.startsWith("shields-") && f != custom }?.forEach { it.delete() }
-        val updated = if (custom.exists()) NativeShields.load(map(custom), asset("resources.dat")) else 0L
-        swap(if (updated != 0L) updated else NativeShields.load(asset("engine.dat"), asset("resources.dat")))
+        val old = Regex("(shields|helpers|lists)-(\\d+).*")
+        context.filesDir.listFiles()?.forEach { f -> old.matchEntire(f.name)?.let { if (it.groupValues[2] != mine) f.deleteRecursively() } }
+        if (custom.exists()) {
+            val fetched = helpers
+            val updated = load(custom, fetched).takeIf { it != 0L } ?: load(custom, null).also { if (it != 0L) fetched?.delete() }
+            if (updated != 0L) return swap(updated)
+            // Broken on this phone: start afresh and let the next update fetch it all again.
+            custom.delete(); fetched?.delete(); settings.shieldsUpdatedAt = 0L
+        }
+        val fetched = helpers
+        val shipped = NativeShields.load(asset("engine.dat"), fetched?.let(::map) ?: asset("resources.dat"))
+        swap(if (shipped != 0L || fetched == null) shipped else { fetched.delete(); NativeShields.load(asset("engine.dat"), asset("resources.dat")) })
     }
+
+    private fun load(lists: File, helpers: File?): Long =
+        runCatching { NativeShields.load(map(lists), helpers?.let(::map) ?: asset("resources.dat")) }.getOrDefault(0L)
 
     private fun swap(fresh: Long) = lock.write {
         val old = engine
@@ -65,22 +82,75 @@ class Shields(private val context: Context, private val settings: Settings) {
         return JSONArray(json).strings()
     }
 
-    /** Fetches fresh lists, compiles them here on the phone and starts using them. Throws on failure. */
+    /** Fetches fresh lists, compiles them here on the phone and starts using them. Throws on failure; what was in use then stays. */
     fun update() {
-        val dir = File(context.cacheDir, "lists").apply { deleteRecursively(); mkdirs() }
-        try {
-            val files = LISTS.mapIndexed { i, url -> File(dir, "$i.txt").also { fetch(url, it) } }
-            check(files.sumOf { it.length() } > 2_000_000) { "lists look incomplete" }
-            val part = File(custom.path + ".part")
-            check(NativeShields.compile(files.map { it.path }.toTypedArray(), part.path)) { "compile failed" }
-            val fresh = NativeShields.load(map(part), asset("resources.dat"))
-            check(fresh != 0L) { "load failed" }
-            swap(fresh)
-            check(part.renameTo(custom)) { "could not keep the lists" }
-            settings.shieldsUpdatedAt = System.currentTimeMillis()
-        } finally {
-            dir.deleteRecursively()
+        val helpers = runCatching { updateHelpers() }.onFailure { android.util.Log.w("Nira", "helpers", it) }.getOrNull() ?: helpers
+        val files = fetchLists()
+        check(files.sumOf { it.length() } > 2_000_000) { "lists look incomplete" }
+        val part = File(custom.path + ".part")
+        check(NativeShields.compile(files.map { it.path }.toTypedArray(), part.path)) { "compile failed" }
+        val fresh = load(part, helpers)
+        check(fresh != 0L) { "load failed" }
+        swap(fresh)
+        check(part.renameTo(custom)) { "could not keep the lists" }
+        settings.shieldsUpdatedAt = System.currentTimeMillis()
+    }
+
+    /** A list that can't be had, or that turns out to be some web page, is replaced by its last good copy, so it never holds up the others. */
+    private fun fetchLists(): List<File> {
+        copies.mkdirs()
+        var failure: Throwable? = null
+        var fetched = 0
+        val files = LISTS.map { url ->
+            val copy = File(copies, "${url.hashCode().toUInt()}.txt")
+            val part = File(copy.path + ".part")
+            try {
+                fetch(url, part)
+                check(isList(part)) { "$url is no list" }
+                check(part.renameTo(copy)) { "could not keep $url" }
+                fetched++
+            } catch (e: Exception) {
+                part.delete()
+                failure = e
+                android.util.Log.w("Nira", "list", e)
+                if (url == OWN && !copy.exists()) context.assets.open("shields/nira.txt").use { from -> copy.outputStream().use { from.copyTo(it) } }
+            }
+            copy
         }
+        failure?.let { if (fetched * 2 < LISTS.size || files.take(ESSENTIAL).any { f -> !f.exists() }) throw it }
+        return files.filter { it.exists() }
+    }
+
+    /** The helper scripts of uBlock's newest release, or null if those in use are from it. */
+    private fun updateHelpers(): File? {
+        val version = latest() ?: return null
+        val now = helpers?.name?.removePrefix("helpers-$mine-")?.removeSuffix(".dat") ?: context.assets.open("shields/helpers.version").use { it.readBytes().decodeToString().trim() }
+        if (version == now) return null
+        val zip = File(context.cacheDir, "helpers.zip")
+        val part = File(context.filesDir, "helpers-$mine-new.part")
+        try {
+            fetch(Helpers.release(version), zip)
+            Helpers.make(context, zip.inputStream(), part)
+            val old = helpers
+            // The same rules must still get their scripts for YouTube, or this release isn't for us.
+            val trial = NativeShields.load(asset("engine.dat"), map(part))
+            check(trial != 0L) { "helpers can't be read" }
+            try { check(NativeShields.cosmetic(trial, "https://m.youtube.com/watch?v=x").orEmpty().length > 20_000) { "helpers don't fit the rules" } } finally { NativeShields.free(trial) }
+            val file = File(context.filesDir, "helpers-$mine-$version.dat")
+            check(part.renameTo(file)) { "could not keep the helpers" }
+            old?.delete()
+            return file
+        } finally {
+            zip.delete(); part.delete()
+        }
+    }
+
+    private fun latest(): String? {
+        val c = URL(Helpers.LATEST).openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false
+        c.connectTimeout = 20_000
+        c.readTimeout = 30_000
+        try { return c.getHeaderField("Location")?.substringAfterLast('/')?.takeIf { it.matches(Regex("[0-9.]{3,20}")) } } finally { c.disconnect() }
     }
 
     private fun fetch(url: String, to: File) {
@@ -109,8 +179,15 @@ class Shields(private val context: Context, private val settings: Settings) {
         FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length)
     }
 
-    private companion object {
-        val LISTS = listOf(
+    companion object {
+        /** A sign-in page of some Wi-Fi also answers "200 OK". */
+        fun isList(file: File): Boolean = file.length() > 0 && file.bufferedReader().use { r -> r.lineSequence().firstOrNull { it.isNotBlank() } }?.trimStart()?.startsWith('<') == false
+
+        /** Our own rules, from the source code's main branch: a repair there reaches phones without a new version of the app. */
+        private const val OWN = "https://raw.githubusercontent.com/SantiKami/nira/main/app/src/main/assets/shields/nira.txt"
+        /** The first ones, without which there is no point. */
+        private const val ESSENTIAL = 3
+        private val LISTS = listOf(
             "https://easylist.to/easylist/easylist.txt",
             "https://easylist.to/easylist/easyprivacy.txt",
             "https://ublockorigin.github.io/uAssets/filters/filters.min.txt",
@@ -118,6 +195,8 @@ class Shields(private val context: Context, private val settings: Settings) {
             "https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt",
             "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-unbreak.txt",
             "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt",
+            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/20.txt", // "open in the app" bars
+            OWN,
         )
     }
 }

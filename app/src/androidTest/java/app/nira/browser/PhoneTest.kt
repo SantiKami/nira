@@ -37,6 +37,7 @@ import app.nira.browser.download.Kind
 import app.nira.browser.download.SubtitlePicker
 import app.nira.browser.play.PagePlayService
 import app.nira.browser.play.PlaybackService
+import app.nira.browser.shields.Helpers
 import app.nira.browser.ui.Lookup
 import app.nira.browser.ui.Place
 import app.nira.browser.ui.Question
@@ -173,6 +174,67 @@ class PhoneTest {
         assertTrue(app.settings.shieldsUpdatedAt > 0)
         app.shields.start() // the saved copy loads again after a restart
         assertTrue(app.shields.ready)
+    }
+
+    /** Pages made here under the sites' names: nothing is asked of the real ones. */
+    private fun pretend(url: String, page: String) {
+        open("/before", "x")
+        ui { tab.web!!.loadDataWithBaseURL(url, "<!doctype html><title>T</title>$page", "text/html", "utf-8", url) }
+        until("page") { tab.url == url && tab.title == "T" }
+        Thread.sleep(500)
+    }
+
+    @Test fun youTubesAdSlotsNeverReachItsPlayer() {
+        pretend("https://m.youtube.com/watch?v=abcdefghijk", "x")
+        assertEquals("""{"videoDetails":1}""", js("""JSON.stringify(JSON.parse('{"adPlacements":[1],"adSlots":[1],"videoDetails":1}'))"""))
+        pretend("https://news.example/", "x")
+        assertEquals("other sites are left alone", """{"adSlots":[1]}""", js("""JSON.stringify(JSON.parse('{"adSlots":[1]}'))"""))
+    }
+
+    @Test fun facebookDoesNotAskForItsApp() {
+        fun sheet(id: String, label: String) = "<div id='$id' class='m fixed-container bottom' style='position:fixed;bottom:0'><div><div role='button' aria-label='$label'>$label</div></div></div>"
+        pretend("https://m.facebook.com/story", "<div id='top' data-log-comp-type='navbar:open_app'>Open app</div>" + sheet("en", "Open app") + sheet("th", "เปิดแอพ") + sheet("other", "Send comment") +
+            "<div role='dialog' id='page' style='height:9000px'><div id='second' style='position:fixed;bottom:0'><div role='dialog' aria-modal='true'><p><span role='button' aria-label='Open app'>Open app</span></p></div></div></div>" +
+            "<script>document.documentElement.style.overflow='hidden'</script>")
+        fun shown(id: String) = js("getComputedStyle(document.getElementById('$id')).display") != "none"
+        val end = System.currentTimeMillis() + 10_000
+        while (listOf("top", "en", "th", "second").any(::shown) && System.currentTimeMillis() < end) Thread.sleep(200)
+        assertEquals("prompts gone", emptyList<String>(), listOf("top", "en", "th", "second").filter(::shown))
+        assertTrue("other sheets and the page stay", shown("other") && shown("page"))
+        assertEquals("the page scrolls again", "visible", js("getComputedStyle(document.documentElement).overflowY"))
+    }
+
+    /** From uBlock's real release, as every phone does it when there is a newer one. */
+    @Test fun phoneMakesTheHelpersItself() {
+        val out = java.io.File(app.cacheDir, "made.dat")
+        val version = app.assets.open("shields/helpers.version").use { it.readBytes().decodeToString() }
+        val zip = java.net.URL(Helpers.release(version)).openStream().use { it.readBytes() }
+        Helpers.make(app, zip.inputStream(), out)
+        assertArrayEquals("same as made on the PC", app.assets.open("shields/resources.dat").use { it.readBytes() }, out.readBytes())
+        // A release that isn't what it used to be is refused.
+        val odd = java.io.ByteArrayOutputStream().also { o -> java.util.zip.ZipOutputStream(o).use { it.putNextEntry(java.util.zip.ZipEntry("x/js/resources/scriptlets.js")); it.write("export const builtinScriptlets=[]".toByteArray()) } }
+        out.delete()
+        assertThrows(java.util.concurrent.ExecutionException::class.java) { Helpers.make(app, odd.toByteArray().inputStream(), out) }
+        assertFalse(out.exists())
+    }
+
+    @Test fun brokenBlockListsRepairThemselves() {
+        val v = BuildConfig.VERSION_CODE
+        val lists = java.io.File(app.filesDir, "shields-$v.dat"); val helpers = java.io.File(app.filesDir, "helpers-$v-9.9.dat"); val old = java.io.File(app.filesDir, "helpers-1-1.0.dat")
+        fun works() = assertEquals("", app.shields.check("https://pagead2.googlesyndication.com/pagead/js/a.js", "https://news.example/", listOf("script")))
+        fun youTube() = assertTrue("helpers", app.shields.cosmetics("https://m.youtube.com/watch?v=x")!!.script.length > 20_000)
+        val before = app.settings.shieldsUpdatedAt
+        try {
+            for (f in listOf(lists, helpers, old)) f.writeText("half a file")
+            app.settings.shieldsUpdatedAt = 5L
+            app.shields.start()
+            works(); youTube()
+            assertEquals("fetched again soon", 0L, app.settings.shieldsUpdatedAt)
+            assertEquals("broken ones are gone", listOf(false, false, false), listOf(lists, helpers, old).map { it.exists() })
+            helpers.writeText("half a file")
+            app.shields.start()
+            works(); youTube(); assertFalse(helpers.exists())
+        } finally { app.settings.shieldsUpdatedAt = before }
     }
 
     @Test fun shieldsCanBeTurnedOffForOneSite() {
@@ -437,6 +499,25 @@ class PhoneTest {
         val paused = CompletableFuture<String>()
         page.post { page.evaluateJavascript("document.querySelector('video').paused") { paused.complete(it) } }
         assertEquals("plays on in front", "false", paused.get(10, TimeUnit.SECONDS))
+    }
+
+    @Test fun phoneStaysAwakeUntilTheNextSong() {
+        // Like a YouTube playlist: some seconds of silence, then the page plays on by itself.
+        open("/songs", "<video src='/clip.mp4' playsinline></video><script>var n=0,V=document.querySelector('video');V.onended=function(){setTimeout(function(){n++;V.src='/clip.mp4?'+n;V.play()},9000)}</script>" +
+            "<div onclick='V.play()' $everywhere>play</div>")
+        fun awake() = device.executeShellCommand("dumpsys power").lines().any { "PARTIAL_WAKE_LOCK" in it && "nira:page" in it }
+        tapPage(); Thread.sleep(1500)
+        try {
+            device.pressHome(); Thread.sleep(500); device.sleep(); Thread.sleep(2000)
+            assertNotNull("kept", PagePlayService.tab)
+            val end = System.currentTimeMillis() + 25_000
+            var silent = 0
+            while (js("n") != 1 && System.currentTimeMillis() < end) { if (js("V.ended") == true) silent++; assertTrue("awake", awake()); Thread.sleep(300) }
+            assertEquals("next song", 1, js("n")); assertTrue("was silent $silent", silent > 10)
+            Thread.sleep(1000)
+            device.executeShellCommand("cmd media_session dispatch pause"); Thread.sleep(4000)
+            assertEquals(true, js("V.paused")); assertFalse("may sleep once paused", awake())
+        } finally { device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard") }
     }
 
     @Test fun fullscreenPageKeepsPlayingInTheBackground() {

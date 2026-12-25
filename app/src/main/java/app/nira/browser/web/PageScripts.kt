@@ -13,12 +13,12 @@ object PageScripts {
 document.adoptedStyleSheets=[].concat(Array.from(document.adoptedStyleSheets||[]),[s])}catch(e){}})(${JSONArray(selectors)})"""
     }
 
-    /** Site-specific helpers from the filter lists, run once per page and only on the page they were made for. */
+    /** Site-specific helpers from the filter lists, run once per page and only on the page they were made for. uBlock's look for `scriptletGlobals` and stop without it. */
     fun scriptlets(c: Shields.Cosmetics, host: String): String? {
         if (c.script.isBlank()) return null
         val key = JSONObject.quote("nira:" + host)
         return "(function(){if(location.hostname.replace(/^www\\./,'')!==${JSONObject.quote(host)})return;var k=Symbol.for($key);if(window[k])return;" +
-            "Object.defineProperty(window,k,{value:1});${c.script}\n})()"
+            "Object.defineProperty(window,k,{value:1});const scriptletGlobals={};${c.script}\n})()"
     }
 
     /** New class names and ids since the last look, plus any video that is on the page. */

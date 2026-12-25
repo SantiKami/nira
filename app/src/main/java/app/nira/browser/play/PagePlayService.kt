@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 class PagePlayService : Service() {
     private val scope: CoroutineScope = MainScope()
     private lateinit var session: MediaSession
-    private val cpu by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nira:page") }
+    private val cpu by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nira:page").apply { setReferenceCounted(false) } }
     private var playing = true
     private var quiet = 0
 
@@ -62,12 +62,12 @@ class PagePlayService : Service() {
     private suspend fun watch() {
         while (true) {
             val page = tab ?: return end()
-            if (playing) cpu.acquire(4 * STEP)
+            // Between two songs a page is silent too, on YouTube for 15 seconds and more. If the phone fell asleep then, the next one would wait for it to wake.
+            if (quiet < BETWEEN) cpu.acquire(4 * STEP) else if (cpu.isHeld) cpu.release()
             delay(STEP)
             page.askPlaying { now ->
                 quiet = if (now) 0 else quiet + 1
                 if (now != playing) { playing = now; show() }
-                if (!now && cpu.isHeld) cpu.release()
                 if (quiet * STEP > PATIENCE) end()
             }
         }
@@ -77,7 +77,9 @@ class PagePlayService : Service() {
         val page = tab ?: return end()
         if (on) page.playMedia() else page.pauseMedia()
         playing = on
-        quiet = 0
+        // Paused by hand: nothing is coming that the phone should stay awake for.
+        quiet = if (on) 0 else BETWEEN
+        if (!on && cpu.isHeld) cpu.release()
         show()
     }
 
@@ -124,6 +126,8 @@ class PagePlayService : Service() {
         private const val NOTE_ID = 2
         private const val STEP = 3_000L
         private const val PATIENCE = 5 * 60_000L
+        /** Steps of silence that can still be the wait for the next song: a minute and a half. */
+        private const val BETWEEN = 30
         private const val PLAY = "play"
         private const val PAUSE = "pause"
         private const val STOP = "stop"

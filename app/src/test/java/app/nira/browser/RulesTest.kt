@@ -20,6 +20,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -249,6 +250,14 @@ class RulesTest {
         assertEquals("th", m.subs.first().lang); assertTrue(m.subs.first().here)
         // Not enough to go by: the site is asked, as before.
         listOf(page("LOGIN_REQUIRED"), page(live = true), page(sound = false), "null", null).forEach { assertEquals(null, PageInfo.read(it, "https://m.youtube.com/watch?v=x", "th")) }
+    }
+
+    @Test fun soundAloneForTheNextSong() {
+        fun f(id: String, more: String) = """{"url":"http://x/$id","vcodec":"none","acodec":"mp4a","protocol":"https"$more}"""
+        val o = org.json.JSONObject("""{"title":"T","formats":[${f("opus", ",\"ext\":\"webm\"")},${f("own", ",\"ext\":\"m4a\",\"language_preference\":10,\"available_at\":5,\"filesize\":7,\"http_headers\":{\"A\":\"b\"}")},
+            ${f("dubbed", ",\"ext\":\"m4a\"")},${f("surround", ",\"ext\":\"m4a\",\"language_preference\":10,\"audio_channels\":6")},{"url":"http://x/v","vcodec":"avc1","acodec":"none","protocol":"https"},${f("stream", ",\"ext\":\"m4a\",\"language_preference\":10").replace("\"https\"", "\"m3u8_native\"")}]}""")
+        assertEquals(app.nira.browser.download.Sound("T", "http://x/own", mapOf("A" to "b"), 5000, 7), FormatPicker.sound(o))
+        assertThrows(IllegalStateException::class.java) { FormatPicker.sound(org.json.JSONObject("{}")) }
     }
 
     @Test fun signInPageIsNoBlockList() {

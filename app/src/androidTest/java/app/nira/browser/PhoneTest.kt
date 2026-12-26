@@ -475,8 +475,11 @@ class PhoneTest {
     private fun playPageAndLeave() {
         open("/play", "<video src='/clip.mp4' loop playsinline></video><div onclick=\"document.querySelector('video').play()\" $everywhere>play</div>")
         tapPage()
-        until("page plays") { true }; Thread.sleep(1500)
-        assertTrue("playing", time > 0.3)
+        val start = System.currentTimeMillis()
+        // The loudspeaker of a busy emulator can take seconds to start.
+        while (time <= 0.3 && System.currentTimeMillis() < start + 8000) Thread.sleep(200)
+        assertTrue("playing: at $time, paused ${js("document.querySelector('video').paused")}", time > 0.3)
+        android.util.Log.i("TIME", "played after ${System.currentTimeMillis() - start} ms")
         device.pressHome()
         Thread.sleep(2500)
     }
@@ -518,6 +521,73 @@ class PhoneTest {
             device.executeShellCommand("cmd media_session dispatch pause"); Thread.sleep(4000)
             assertEquals(true, js("V.paused")); assertFalse("may sleep once paused", awake())
         } finally { device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard") }
+    }
+
+    /** A page like YouTube's whose songs follow each other only after a long wait, and what the video tool would say about them. */
+    private fun songs(b: String, c: String) {
+        val follows = """{"song-aaaaaa":"song-bbbbbb","song-bbbbbb":"song-cccccc"}"""
+        val size = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.mp4").use { it.readBytes().size }
+        listOf("song-bbbbbb" to b, "song-cccccc" to c).forEach { (id, file) ->
+            val url = "https://www.youtube.com/watch?v=$id"
+            java.io.File(app.cacheDir, "known").apply { mkdirs() }.resolve(Integer.toHexString(url.hashCode()) + url.length + ".json")
+                .writeText("""{"title":"Title $id","formats":[{"ext":"m4a","vcodec":"none","acodec":"mp4a","protocol":"http","filesize":$size,"url":"${site.root}$file","http_headers":{"X-Test":"1"}}]}""")
+        }
+        pretend("https://m.youtube.com/watch?v=song-aaaaaa", "<video src='${site.root}/clip.mp4' playsinline></video><script>var over=0,F=$follows,V=document.querySelector('video');V.onended=function(){over++};window.ytcfg={get:function(){return {}}};" +
+            "window.fetch=function(u,o){var n=F[JSON.parse(o.body).videoId];return Promise.resolve({json:function(){return {contents:{singleColumnWatchNextResults:{autoplay:{autoplay:{sets:[{mode:'NORMAL',autoplayVideo:n&&{watchEndpoint:{videoId:n}}}]}}}}}}})}</script>" +
+            "<div onclick='V.play();V.playbackRate=.5' $everywhere>play</div>")
+        tapPage(); Thread.sleep(700)
+        assertEquals("plays", false, js("V.paused"))
+    }
+
+    /** Nira's own player sounds. A page's player can't be told this way: it holds on to the loudspeaker after it has stopped. */
+    private fun ownSound() = app.getSystemService(android.media.AudioManager::class.java).activePlaybackConfigurations.any { it.audioAttributes.contentType == android.media.AudioAttributes.CONTENT_TYPE_MUSIC }
+
+    /** Milliseconds without sound until [done]. */
+    private fun silence(seconds: Int, done: () -> Boolean): Long {
+        val end = System.currentTimeMillis() + seconds * 1000
+        var silent = 0L
+        while (!ui(done)) { assertTrue("too long", System.currentTimeMillis() < end); val t = System.currentTimeMillis(); Thread.sleep(25); if (!ownSound() && js("V.paused||V.ended") == true) silent += System.currentTimeMillis() - t }
+        return silent
+    }
+
+    @Test fun nextSongFollowsAtOnceWithTheScreenOff() {
+        songs("/clip.mp4", "/clip.mp4")
+        fun shows(title: String) = title in device.executeShellCommand("dumpsys media_session")
+        try {
+            device.pressHome(); Thread.sleep(300); device.sleep()
+            val first = silence(25) { PagePlayService.carries(tab) }
+            Thread.sleep(500); assertTrue("title", shows("Title song-bbbbbb")); assertEquals("the page stopped before it went on by itself", 0, js("over")); assertEquals(true, js("V.paused"))
+            device.executeShellCommand("cmd media_session dispatch pause")
+            until("paused", 2) { !ownSound() }
+            device.executeShellCommand("cmd media_session dispatch play"); Thread.sleep(300)
+            var end = 0L
+            val second = silence(15) { if (end == 0L && shows("Title song-cccccc")) end = System.currentTimeMillis() + 1000; end > 0 && System.currentTimeMillis() > end }
+            android.util.Log.i("TIME", "silent for $first and $second ms")
+            assertTrue("silent for $first and $second ms", first < 600 && second < 600)
+            // Nothing follows the last one.
+            silence(15) { !PagePlayService.carries(tab) }
+        } finally { device.wakeUp(); device.executeShellCommand("wm dismiss-keyguard") }
+    }
+
+    @Test fun pageGetsItsSongBackInFront() {
+        songs("/clip.mp4", "/clip.mp4")
+        device.pressHome()
+        silence(25) { PagePlayService.carries(tab) }
+        app.getSystemService(android.app.ActivityManager::class.java).appTasks.first().moveToFront()
+        until("page opens the song that sounds") { "v=song-bbbbbb" in tab.url && "t=" in tab.url }
+        assertTrue("sounds until the page does", ui { PagePlayService.carries(tab) })
+        open("/other", "Something else")
+        until("stops for another page", 5) { !PagePlayService.carries(tab) }
+    }
+
+    @Test fun pagePlaysOnWhenTheNextSongCannotBeHad() {
+        songs("/gone", "/gone")
+        device.pressHome()
+        until("asked", 20) { site.asked.any { it.startsWith("/gone") } }
+        val end = System.currentTimeMillis() + 15_000
+        while (js("over") != 1 && System.currentTimeMillis() < end) Thread.sleep(200)
+        assertEquals("the page came to its own end", 1, js("over")); assertFalse(ui { PagePlayService.carries(tab) })
+        assertEquals("asked once, not again and again", 1, site.asked.count { it.startsWith("/gone") })
     }
 
     @Test fun fullscreenPageKeepsPlayingInTheBackground() {

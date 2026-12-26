@@ -112,7 +112,10 @@ class MainActivity : ComponentActivity(), Tab.Host {
 
     override fun onStart() { super.onStart(); nira.downloads.carryOn() }
 
-    override fun onResume() { super.onResume(); PagePlayService.letGo(this) }
+    override fun onResume() { super.onResume(); PagePlayService.back(this) }
+
+    /** Android lets a player that starts out of sight speak only if its service began while the app could still be seen. */
+    override fun onPause() { super.onPause(); state.browser.current.beforeLeaving() }
 
     override fun onStop() { super.onStop(); state.browser.save(); nira.settings.keep(); CookieManager.getInstance().flush() }
 

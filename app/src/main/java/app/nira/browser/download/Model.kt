@@ -58,6 +58,9 @@ data class MediaInfo(
     val spoken: String? = null,
 )
 
+/** Something to play right from its address. */
+data class Sound(val title: String, val url: String, val headers: Map<String, String>, val readyAt: Long, val bytes: Long = 0)
+
 /** Turns yt-dlp's long format table into the few choices a person cares about. */
 object FormatPicker {
     fun parse(json: JSONObject, source: String, referer: String?, first: String = SubtitlePicker.FIRST): List<MediaInfo> {
@@ -114,6 +117,15 @@ object FormatPicker {
         job.kind == Kind.AUDIO -> "$SOUND/b"
         job.height <= 0 -> "bv*+($SOUND)/b"
         else -> job.height.let { h -> "bv*[height=$h][vcodec^=avc1]+($SOUND)/bv*[height=$h]+($SOUND)/b[height=$h]/bv*[height<=$h]+($SOUND)/b[height<=$h]/bv*+ba/b" }
+    }
+
+    /** The sound alone, in the language it was made in. YouTube may want the first call to wait a few seconds. */
+    fun sound(o: JSONObject): Sound {
+        val all = o.optJSONArray("formats")?.objects().orEmpty().filter { !it.optBoolean("has_drm") && !it.hasVideo() && it.hasAudio() && it.str("protocol") in setOf("https", "http") && it.optInt("audio_channels", 2) <= 2 }
+        val own = all.maxOfOrNull { it.optInt("language_preference", -1) }
+        val f = all.filter { it.optInt("language_preference", -1) == own }.let { l -> l.lastOrNull { it.str("ext") == "m4a" } ?: l.lastOrNull() } ?: error("no sound by itself")
+        val headers = f.optJSONObject("http_headers")
+        return Sound(o.str("title").orEmpty(), f.getString("url"), headers?.keys()?.asSequence()?.associateWith { headers.getString(it) }.orEmpty(), f.optLong("available_at") * 1000, f.optLong("filesize"))
     }
 
     private fun JSONObject.hasVideo(): Boolean = when (val c = str("vcodec")) {

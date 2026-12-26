@@ -41,9 +41,11 @@ import app.nira.browser.download.PageInfo
 import app.nira.browser.nira
 import app.nira.browser.play.PagePlayService
 import app.nira.browser.play.PlaybackService
+import app.nira.browser.play.Song
 import app.nira.browser.shields.Shields
 import app.nira.browser.shields.strings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -138,12 +140,44 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     /** What the open page itself knows about its video; null when that isn't enough. */
     suspend fun videoOnPage(): MediaInfo? {
-        val w = web ?: return null
         val page = url
         val id = PageInfo.videoId(page) ?: return null
-        val answer = withTimeoutOrNull(1500) { suspendCancellableCoroutine { c -> w.evaluateJavascript(PageInfo.script(id)) { if (c.isActive) c.resume(it) } } }
+        val answer = answer(PageInfo.script(id))
         return withContext(Dispatchers.Default) { PageInfo.read(answer, page, settings.subLang) }
     }
+
+    private suspend fun answer(script: String): String? {
+        val w = web ?: return null
+        return withTimeoutOrNull(1500) { suspendCancellableCoroutine { c -> w.evaluateJavascript(script) { if (c.isActive) c.resume(it) } } }
+    }
+
+    private suspend fun ask(script: String) = runCatching { JSONObject(answer(script).orEmpty()) }.getOrNull()
+
+    /** The video is running, not just about to. */
+    suspend fun flowing() = answer("(function(){var v=document.querySelector('video');return !!v&&!v.paused&&!v.seeking&&v.readyState>2})()") == "true"
+
+    private fun song(o: JSONObject): Song? = o.optString("id").takeIf { Regex("[\\w-]{11}").matches(it) }?.let { id ->
+        Song(id, if (o.isNull("list")) null else o.getString("list").takeIf { Regex("[\\w-]+").matches(it) }, if (o.isNull("index")) null else o.getInt("index"), o.optBoolean("loop"))
+    }
+
+    /** The YouTube video that is playing here, and the milliseconds left of it. */
+    suspend fun song(): Pair<Song, Long>? = if (!UrlTools.isYouTube(url)) null else ask(PageInfo.SONG)?.let { o -> song(o)?.let { it to o.getLong("left") } }
+
+    suspend fun songAfter(it: Song): Song? {
+        if (!UrlTools.isYouTube(url)) return null
+        web?.evaluateJavascript(PageInfo.askNext(it.id, it.list, it.index), null)
+        repeat(40) { delay(250); ask(PageInfo.ANSWER)?.let { o -> return song(o) } }
+        return null
+    }
+
+    /** A page that opens by itself may only play without sound. Not when it takes over a song that is sounding. */
+    fun playsAlone(on: Boolean) { web?.settings?.mediaPlaybackRequiresUserGesture = !on }
+
+    fun unmute(on: Boolean = true) { web?.evaluateJavascript("(function(){var p=document.querySelector('#movie_player'),v=document.querySelector('video');if($on&&p&&p.unMute)p.unMute();if(v)v.muted=${!on}})()", null) }
+
+    fun loopList() { web?.evaluateJavascript(PageInfo.LOOP, null) }
+
+    fun seek(seconds: Long) { web?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v&&Math.abs(v.currentTime-$seconds)>3)v.currentTime=$seconds})()", null) }
 
     fun askPlaying(answer: (Boolean) -> Unit) {
         val w = web ?: return answer(false)
@@ -194,7 +228,11 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
     private fun stayOrHide(page: WebView, hide: () -> Unit) = askPlaying { playing ->
         // Back already? Then there is nothing to do.
         if (inFront || web !== page) return@askPlaying
-        if (playing) PagePlayService.keep(host.activity, this) else hide()
+        if (playing || PagePlayService.carries(this)) PagePlayService.keep(host.activity, this) else hide()
+    }
+
+    fun beforeLeaving() {
+        if (web != null && settings.playOn) askPlaying { if (it && !inFront) PagePlayService.keep(host.activity, this) }
     }
 
     fun acceptHttp() { allowHttp += UrlTools.host(url); val plain = "http://" + url.substringAfter("://"); begin(plain); view().loadUrl(plain) }
@@ -208,7 +246,7 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
     fun destroy() = drop()
 
     private fun drop() {
-        if (PagePlayService.tab === this) PagePlayService.letGo(host.activity)
+        PagePlayService.stop(host.activity, this)
         if (full != null) host.fullscreen(null, null)
         full = null
         web?.run { stopLoading(); (parent as? ViewGroup)?.removeView(this); destroy() }

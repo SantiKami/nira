@@ -82,6 +82,17 @@ class MediaTool(private val context: Context) {
     private val knownDir = File(context.cacheDir, "known")
     /** Video addresses expire, usually after hours. */
     private fun fresh(f: File) = System.currentTimeMillis() - f.lastModified() < 30 * 60_000
+    fun forget(url: String) { known(url).delete() }
+
+    /**
+     * For playing on without the page.
+     * @param again what the quick way gave was refused: take the long one
+     */
+    fun sound(url: String, again: Boolean = false): Sound {
+        if (again) withFreshTool { prepare(); ask(url, null, quick = false) } else look(url, null)
+        return FormatPicker.sound(JSONObject(known(url).readText()))
+    }
+
     fun forget() { knownDir.deleteRecursively() }
 
     /** What [look] learned about a page. Using it again saves asking the site a second time. */

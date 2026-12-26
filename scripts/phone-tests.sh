@@ -17,7 +17,7 @@ for l in open(sys.argv[1],encoding='utf8',errors='replace'):
     if l.startswith('INSTRUMENTATION_STATUS: stack='): print('  FAIL',name,'|',l.split('=',1)[1].strip()[:600])
 P
 }
-phones=($(adb devices | awk '/emulator.*device$/{print $1}'))
+phones=(${PHONES:-$(adb devices | awk '/emulator.*device$/{print $1}')})
 [ -n "$1" ] && { for d in "${phones[@]}"; do run "$d" "$1" & done; wait; exit; }
 # All tests, dealt out over the emulators (start each with -read-only to run two of the same one).
 tests=($(sed -n 's/.*@Test fun \([A-Za-z0-9]*\).*/\1/p' app/src/androidTest/java/app/nira/browser/PhoneTest.kt)); echo "${#tests[@]} tests on ${#phones[@]} emulators"

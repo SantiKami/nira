@@ -43,7 +43,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -92,6 +93,7 @@ import app.nira.browser.BuildConfig
 import app.nira.browser.PlayerActivity
 import app.nira.browser.R
 import app.nira.browser.data.Search
+import app.nira.browser.data.Settings
 import app.nira.browser.data.ThemeChoice
 import app.nira.browser.data.WhenOver
 import app.nira.browser.download.DownloadService
@@ -272,8 +274,9 @@ fun SettingsScreen(state: AppState, onDefault: () -> Unit, onClear: () -> Unit) 
         Row1(Icons.Rounded.Block, stringResource(R.string.s_lists), note = lists, enabled = busy == null, onClick = { run(1) { state.app.shields.update(); true } })
         Section(R.string.s_downloads)
         Row1(Icons.Rounded.Subtitles, stringResource(R.string.s_sub), Modifier.testTag("subDefault"), note = language(s.subLang), onClick = { pick = 4 })
+        Row1(Icons.Rounded.Speed, stringResource(R.string.s_links), Modifier.testTag("connections"), note = stringResource(R.string.s_links_b, s.connections), onClick = { pick = 6 })
         Toggle(Icons.Rounded.Wifi, R.string.s_wifi, R.string.s_wifi_b, s.wifiOnly) { s.wifiOnly = it }
-        Toggle(Icons.Rounded.Login, R.string.s_login, R.string.s_login_b, s.useSiteLogin) { s.useSiteLogin = it }
+        Toggle(Icons.AutoMirrored.Rounded.Login, R.string.s_login, R.string.s_login_b, s.useSiteLogin) { s.useSiteLogin = it }
         Row1(Icons.Rounded.Sync, stringResource(R.string.s_tool), note = if (busy == 2) stringResource(R.string.working) else stringResource(R.string.s_tool_b, tool), enabled = busy == null, onClick = { run(2) { state.app.media.update() } })
         Section(R.string.s_updates)
         Toggle(Icons.Rounded.Autorenew, R.string.s_auto, R.string.s_auto_b, s.autoUpdate) { s.autoUpdate = it; UpdateJob.schedule(state.app) }
@@ -286,6 +289,7 @@ fun SettingsScreen(state: AppState, onDefault: () -> Unit, onClear: () -> Unit) 
         2 -> Choice(R.string.s_theme, ThemeChoice.entries.map { it to stringResource(it.label()) }, s.theme, { s.theme = it; pick = 0 }) { pick = 0 }
         4 -> Choice(R.string.s_sub, SUB_LANGUAGES.map { it to language(it) }, s.subLang, { s.subLang = it; pick = 0 }) { pick = 0 }
         5 -> Choice(R.string.s_over, WhenOver.entries.map { it to stringResource(it.label()) }, s.whenOver, { s.whenOver = it; state.browser.tabs.forEach { t -> t.tellWhenOver() }; pick = 0 }) { pick = 0 }
+        6 -> Choice(R.string.s_links, (1..Settings.MOST_CONNECTIONS).map { it to if (it == 8) stringResource(R.string.s_links_8) else "$it" }, s.connections, { s.connections = it; pick = 0 }) { pick = 0 }
         3 -> Ask(stringResource(R.string.s_clear_title), stringResource(R.string.s_clear_body), stringResource(R.string.clear), stringResource(R.string.cancel), { pick = 0; onClear() }, { pick = 0 }, danger = true)
     }
 }

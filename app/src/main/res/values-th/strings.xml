@@ -10,7 +10,6 @@
     <string name="menu">เมนู</string>
     <string name="close">ปิด</string>
     <string name="cancel">ยกเลิก</string>
-    <string name="done">เสร็จ</string>
     <string name="delete">ลบ</string>
     <string name="remove">เอาออก</string>
     <string name="retry">ลองใหม่</string>
@@ -87,7 +86,7 @@
     <string name="preparing">กำลังเตรียม…</string>
     <string name="saved">บันทึกแล้ว</string>
     <string name="no_downloads">ยังไม่มีไฟล์ที่บันทึก</string>
-    <string name="no_downloads_hint">เปิดหน้าที่มีวิดีโอแล้วแตะ บันทึกวิดีโอ หรือวางลิงก์</string>
+    <string name="no_downloads_hint">เปิดหน้าที่มีวิดีโอแล้วแตะปุ่มลูกศรกลม หรือวางลิงก์</string>
     <string name="delete_title">ลบรายการนี้ไหม?</string>
     <string name="delete_body">ไฟล์ในเครื่องจะถูกลบไปด้วย</string>
     <string name="file_gone">ไม่มีไฟล์นี้ในเครื่องแล้ว</string>
@@ -146,6 +145,9 @@
     <string name="s_lists_never">ใช้รายการที่มากับแอป</string>
     <string name="s_lists_at">อัปเดตล่าสุด %s</string>
     <string name="s_downloads">ดาวน์โหลด</string>
+    <string name="s_links">จำนวนเส้นที่ใช้โหลด</string>
+    <string name="s_links_b">โหลดพร้อมกัน %1$d เส้น ยิ่งมากอาจยิ่งเร็ว</string>
+    <string name="s_links_8">8 (แนะนำ)</string>
     <string name="s_wifi">เฉพาะ Wi-Fi</string>
     <string name="s_wifi_b">หยุดรอแทนการใช้เน็ตมือถือ</string>
     <string name="s_login">ใช้การล็อกอินของเว็บ</string>

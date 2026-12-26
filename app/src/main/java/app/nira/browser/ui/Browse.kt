@@ -117,13 +117,12 @@ private fun Page(tab: Tab) {
 @Composable
 private fun SaveButton(tab: Tab, modifier: Modifier, onClick: () -> Unit) {
     AnimatedVisibility(tab.hasVideo, modifier, enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
-        Row(
+        Box(
             Modifier.shadow(6.dp, CircleShape).clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer)
-                .clickable(role = Role.Button, onClick = onClick).heightIn(min = 64.dp).padding(start = 20.dp, end = 26.dp),
-            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+                .clickable(role = Role.Button, onClick = onClick).size(52.dp),
+            Alignment.Center,
         ) {
-            Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-            Text(stringResource(R.string.save_video), color = MaterialTheme.colorScheme.onTertiaryContainer, style = MaterialTheme.typography.titleMedium)
+            Icon(Icons.Rounded.Download, stringResource(R.string.save_video), Modifier.size(28.dp), MaterialTheme.colorScheme.onTertiaryContainer)
         }
     }
 }

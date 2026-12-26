@@ -10,7 +10,6 @@
     <string name="menu">Menu</string>
     <string name="close">Close</string>
     <string name="cancel">Cancel</string>
-    <string name="done">Done</string>
     <string name="delete">Delete</string>
     <string name="remove">Remove</string>
     <string name="retry">Try again</string>
@@ -87,7 +86,7 @@
     <string name="preparing">Preparing…</string>
     <string name="saved">Saved</string>
     <string name="no_downloads">Nothing saved yet</string>
-    <string name="no_downloads_hint">Open a page with a video and tap Save video, or paste a link.</string>
+    <string name="no_downloads_hint">Open a page with a video and tap the round arrow button, or paste a link.</string>
     <string name="delete_title">Delete this download?</string>
     <string name="delete_body">The file will be deleted from this phone too.</string>
     <string name="file_gone">The file is no longer on this phone</string>
@@ -146,6 +145,9 @@
     <string name="s_lists_never">Using the lists that came with the app</string>
     <string name="s_lists_at">Last updated %s</string>
     <string name="s_downloads">Downloads</string>
+    <string name="s_links">Connections per download</string>
+    <string name="s_links_b">%1$d at the same time. More can be faster</string>
+    <string name="s_links_8">8 (recommended)</string>
     <string name="s_wifi">Wi-Fi only</string>
     <string name="s_wifi_b">Pauses instead of using mobile data</string>
     <string name="s_login">Use site sign-in</string>

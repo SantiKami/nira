@@ -61,6 +61,9 @@ data class MediaInfo(
 /** Something to play right from its address. */
 data class Sound(val title: String, val url: String, val headers: Map<String, String>, val readyAt: Long, val bytes: Long = 0)
 
+/** One file of a video, to be fetched right from its address. [bytes] is 0 when the site doesn't say. */
+data class Direct(val id: String, val ext: String, val url: String, val headers: Map<String, String>, val readyAt: Long, val bytes: Long)
+
 /** Turns yt-dlp's long format table into the few choices a person cares about. */
 object FormatPicker {
     fun parse(json: JSONObject, source: String, referer: String?, first: String = SubtitlePicker.FIRST): List<MediaInfo> {
@@ -119,13 +122,42 @@ object FormatPicker {
         else -> job.height.let { h -> "bv*[height=$h][vcodec^=avc1]+($SOUND)/bv*[height=$h]+($SOUND)/b[height=$h]/bv*[height<=$h]+($SOUND)/b[height<=$h]/bv*+ba/b" }
     }
 
+    /**
+     * The files that [selector] would make yt-dlp take, when they can be fetched without it: picture and sound, or one with both.
+     * @return null when yt-dlp has to do it
+     */
+    fun direct(o: JSONObject, job: Job): List<Direct>? {
+        val all = o.optJSONArray("formats")?.objects().orEmpty().filterNot { it.optBoolean("has_drm") }
+        // Worst to best.
+        val alone = all.filter { !it.hasVideo() && it.hasAudio() }
+        val stereo = alone.filter { it.optInt("audio_channels", 2) <= 2 }
+        val sound = stereo.lastOrNull { it.str("ext") == "m4a" } ?: stereo.lastOrNull() ?: alone.lastOrNull()
+        val picture = all.filter { it.hasVideo() && (job.height <= 0 || it.optInt("height") == job.height) }.let { l -> l.lastOrNull { job.height > 0 && it.str("vcodec").orEmpty().startsWith("avc1") } ?: l.lastOrNull() }
+        val mine = when {
+            job.kind == Kind.AUDIO -> listOf(sound ?: return null)
+            picture == null -> return null
+            picture.hasAudio() -> listOf(picture)
+            else -> listOf(picture, sound ?: return null)
+        }
+        return mine.map { f ->
+            val url = f.str("url")
+            if (url == null || f.str("protocol") !in setOf("https", "http") || f.has("fragments") || f.str("cookies") != null) return null
+            Direct(f.str("format_id")?.takeIf { Regex("[\\w.-]+").matches(it) } ?: return null, f.str("ext") ?: return null, url, f.headers(), f.optLong("available_at") * 1000, f.optLong("filesize"))
+        }
+    }
+
+    /** The file with the smallest quality whose size is known: enough to see whether the addresses work. */
+    fun sample(o: JSONObject): Direct? = o.optJSONArray("formats")?.objects().orEmpty().firstOrNull { it.optLong("filesize") > 0 && it.str("protocol") == "https" }
+        ?.let { Direct("", "", it.getString("url"), it.headers(), 0, it.getLong("filesize")) }
+
+    private fun JSONObject.headers() = optJSONObject("http_headers")?.let { h -> h.keys().asSequence().associateWith { h.getString(it) } }.orEmpty()
+
     /** The sound alone, in the language it was made in. YouTube may want the first call to wait a few seconds. */
     fun sound(o: JSONObject): Sound {
         val all = o.optJSONArray("formats")?.objects().orEmpty().filter { !it.optBoolean("has_drm") && !it.hasVideo() && it.hasAudio() && it.str("protocol") in setOf("https", "http") && it.optInt("audio_channels", 2) <= 2 }
         val own = all.maxOfOrNull { it.optInt("language_preference", -1) }
         val f = all.filter { it.optInt("language_preference", -1) == own }.let { l -> l.lastOrNull { it.str("ext") == "m4a" } ?: l.lastOrNull() } ?: error("no sound by itself")
-        val headers = f.optJSONObject("http_headers")
-        return Sound(o.str("title").orEmpty(), f.getString("url"), headers?.keys()?.asSequence()?.associateWith { headers.getString(it) }.orEmpty(), f.optLong("available_at") * 1000, f.optLong("filesize"))
+        return Sound(o.str("title").orEmpty(), f.getString("url"), f.headers(), f.optLong("available_at") * 1000, f.optLong("filesize"))
     }
 
     private fun JSONObject.hasVideo(): Boolean = when (val c = str("vcodec")) {

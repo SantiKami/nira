@@ -48,7 +48,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import app.nira.browser.download.DownloadService
 import app.nira.browser.download.Kind
 import app.nira.browser.download.MediaInfo
-import app.nira.browser.play.PagePlayService
 import app.nira.browser.ui.AboutScreen
 import app.nira.browser.ui.LicencesScreen
 import app.nira.browser.ui.AppState

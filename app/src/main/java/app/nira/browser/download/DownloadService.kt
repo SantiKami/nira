@@ -144,7 +144,7 @@ class DownloadService : Service() {
     private fun save(id: String, job: Job) {
         val dir = downloads.dir(id)
         var shown = 0L
-        val file = if (job.kind == Kind.FILE) fetchFile(job, dir) else nira.media.fetch(job, dir) { p ->
+        val file = if (job.kind == Kind.FILE) fetchFile(job, dir) else nira.media.fetch(job, dir, { downloads.get(id)?.state == JobState.RUNNING }) { p ->
             // yt-dlp reports far more often than anyone can read.
             val now = System.nanoTime()
             if (p != null && now - shown < 300_000_000) return@fetch
@@ -179,29 +179,43 @@ class DownloadService : Service() {
         it.copy(done = done ?: it.done, total = total?.takeIf { t -> t > 0 } ?: it.total, speed = speed, finishing = finishing)
     }
 
-    /** Ordinary files (PDF, ZIP, pictures…): plain HTTP that can continue after a break. */
+    /** @param from where to start; null for a site that doesn't understand the question */
+    private fun connect(url: String, job: Job, from: Long?) = (URL(url).openConnection() as HttpURLConnection).also { c ->
+        c.instanceFollowRedirects = false
+        c.connectTimeout = 20_000
+        c.readTimeout = 30_000
+        c.setRequestProperty("User-Agent", WebSettings.getDefaultUserAgent(this))
+        c.setRequestProperty("Accept-Encoding", "identity")
+        job.referer?.let { c.setRequestProperty("Referer", it) }
+        CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
+        from?.let { c.setRequestProperty("Range", "bytes=$it-") }
+    }
+
+    /** Ordinary files (PDF, ZIP, pictures…): plain HTTP that can continue after a break, over several connections if the site allows. */
     private fun fetchFile(job: Job, dir: File): File {
         dir.mkdirs()
         val file = File(dir, "file.part")
+        val list = File(dir, "file.pieces")
         var url = job.source
+        var parts = true
         repeat(8) {
-            val have = file.length()
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = false
-            c.connectTimeout = 20_000
-            c.readTimeout = 30_000
-            c.setRequestProperty("User-Agent", WebSettings.getDefaultUserAgent(this))
-            c.setRequestProperty("Accept-Encoding", "identity")
-            job.referer?.let { c.setRequestProperty("Referer", it) }
-            CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
-            if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+            val pieces = list.exists()
+            val have = if (pieces) 0 else file.length()
+            val c = connect(url, job, have.takeIf { parts })
             try {
                 val code = c.responseCode
                 if (code in 300..399 && code != 304) { url = URL(URL(url), c.getHeaderField("Location")).toString(); return@repeat }
-                if (code == 416 && have > 0) return file
+                if (code == 416) { if (have > 0) return file; parts = false; return@repeat }
                 check(code in 200..299) { "HTTP $code" }
                 // A link that said "PDF" but turns out to be an app is not saved.
                 check(!LeaveRules.isAppFile(url, c.contentType?.substringBefore(';'), job.title) || job.mime == APP_MIME) { "app_file" }
+                val all = if (code == 206) Pieces.total(c) else 0
+                if (have == 0L && all >= Pieces.WORTH && (pieces || nira.settings.connections > 1)) {
+                    Pieces(file, list, all, c.getHeaderField("ETag") ?: c.getHeaderField("Last-Modified")) { from, _ -> connect(url, job, from) }
+                        .fetch(nira.settings.connections, c, { downloads.get(job.id)?.state == JobState.RUNNING }, Pieces.speed { done, speed -> report(job.id, done, all, speed) })
+                    return file
+                }
+                list.delete()
                 val offset = if (code == 206) have else 0
                 val total = c.contentLengthLong.let { if (it > 0) it + offset else 0 }
                 RandomAccessFile(file, "rw").use { out ->

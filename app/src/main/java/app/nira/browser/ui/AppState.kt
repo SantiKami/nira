@@ -85,6 +85,8 @@ class AppState(val app: NiraApp, host: Tab.Host) {
                 Lookup.Failed(Trouble.from(first?.message))
             }
             withContext(Dispatchers.Main) { lookup = result }
+            // The page knows the choices but not the addresses. Asked for while someone is choosing, they are there when the button is pressed.
+            (result as? Lookup.Ready)?.items?.singleOrNull()?.let { app.scope.launch(Dispatchers.IO) { runCatching { app.media.getReady(it.source, it.referer) } } }
         }
     }
 

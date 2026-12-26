@@ -7,6 +7,7 @@ import app.nira.browser.download.FormatPicker
 import app.nira.browser.download.PageInfo
 import app.nira.browser.download.Job
 import app.nira.browser.download.Kind
+import app.nira.browser.download.Pieces
 import app.nira.browser.download.Progress
 import app.nira.browser.download.SubtitlePicker
 import app.nira.browser.download.Trouble
@@ -274,5 +275,74 @@ class RulesTest {
             read("[]", "รวมเพลง 2026\n00:00 1. เพลงแรก\n[03:45 - 07:10] เพลงสอง\n0:30 ย้อนกลับ\n1:02:05\nhttps://example.com"))
         assertEquals("written for a longer video", emptyList<Any>(), app.nira.browser.download.Parts.read(org.json.JSONObject().put("long", 47.9).put("text", "0:00 a\n3:53 b\n8:37 c")))
         assertEquals("one time is no list", emptyList<Any>(), read("[]", "Live at 19:30 tonight"))
+    }
+
+    // ---------- Over several connections ----------
+
+    /** A site that gives parts of [data], and refuses everything after [limit] calls at a time. */
+    private fun <T> parts(data: ByteArray, limit: Int = 99, broken: (Int) -> Boolean = { false }, late: (Int) -> Boolean = { false }, block: (String, java.util.concurrent.ConcurrentLinkedQueue<String>) -> T): T {
+        val asked = java.util.concurrent.ConcurrentLinkedQueue<String>(); val busy = java.util.concurrent.atomic.AtomicInteger(); val calls = java.util.concurrent.atomic.AtomicInteger()
+        val server = java.net.ServerSocket(0)
+        fun serve(x: java.net.Socket) {
+            val lines = x.getInputStream().bufferedReader().let { r -> generateSequence { r.readLine()?.ifEmpty { null } }.toList() }
+            val (a, b) = lines.first { it.startsWith("Range:") }.substringAfter("bytes=").trim().split('-'); val from = a.toInt(); val to = b.toIntOrNull() ?: (data.size - 1)
+            asked += "$from-$to"; val n = calls.incrementAndGet(); val out = x.getOutputStream()
+            try {
+                if (busy.incrementAndGet() > limit || late(n) && run { Thread.sleep(700); true }) out.write("HTTP/1.1 429 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) else {
+                    out.write("HTTP/1.1 206 OK\r\nContent-Range: bytes $from-$to/${data.size}\r\nContent-Length: ${to - from + 1}\r\nConnection: close\r\n\r\n".toByteArray())
+                    var i = from; val end = if (broken(n)) from + 300_000 else to + 1
+                    while (i < minOf(end, to + 1)) { val m = minOf(100_000, to + 1 - i); out.write(data, i, m); out.flush(); i += m; Thread.sleep(4) }
+                }
+            } finally { busy.decrementAndGet() }
+        }
+        kotlin.concurrent.thread(isDaemon = true) { while (!server.isClosed) runCatching { val x = server.accept(); kotlin.concurrent.thread(isDaemon = true) { runCatching { x.use(::serve) } } } }
+        try { return block("http://127.0.0.1:${server.localPort}/f", asked) } finally { server.close() }
+    }
+
+    private fun ask(url: String, from: Long, to: Long?) = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { setRequestProperty("Range", "bytes=$from-${to?.minus(1) ?: ""}") }
+
+    private fun fetched(url: String, size: Int, count: Int, span: Long = Long.MAX_VALUE, dir: java.io.File = kotlin.io.path.createTempDirectory().toFile(), wanted: () -> Boolean = { true }): ByteArray {
+        val file = java.io.File(dir, "f")
+        Pieces(file, java.io.File(dir, "l"), size.toLong(), "v", span) { a, b -> ask(url, a, b) }.fetch(count, ask(url, 0, span.takeIf { it < size }), wanted) {}
+        return file.readBytes()
+    }
+
+    private val data = ByteArray(9_300_000) { (it * 31 + it / 977).toByte() }
+
+    @Test fun piecesMakeTheWholeFile() {
+        for (count in listOf(1, 3, 16)) for (span in listOf(Long.MAX_VALUE, 3_000_000L)) parts(data) { url, asked ->
+            assertTrue("$count $span", data.contentEquals(fetched(url, data.size, count, span)))
+            assertTrue("$asked", asked.all { r -> r.split('-').let { (a, b) -> b.toLong() - a.toLong() < span } })
+        }
+    }
+
+    @Test fun piecesWithFewerConnectionsThanWanted() = parts(data, limit = 2) { url, _ -> assertTrue(data.contentEquals(fetched(url, data.size, 8))) }
+
+    @Test fun piecesWithOneTurnedAwayLate() = parts(data, late = { it == 2 }) { url, _ -> assertTrue(data.contentEquals(fetched(url, data.size, 4))) }
+
+    @Test fun piecesSurviveDroppedConnections() = parts(data, broken = { it % 5 == 2 }) { url, _ -> assertTrue(data.contentEquals(fetched(url, data.size, 4))) }
+
+    @Test fun piecesGoOnAfterABreak() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        parts(data) { url, asked ->
+            val end = System.nanoTime() + 150_000_000
+            assertTrue(runCatching { fetched(url, data.size, 4, dir = dir, wanted = { java.io.File(dir, "l").readLines().size < 4 && System.nanoTime() < end + 5_000_000_000 }) }.isFailure)
+            val there = java.io.File(dir, "l").readLines().drop(1).size
+            assertTrue("$there", there >= 3); asked.clear()
+            assertTrue(data.contentEquals(fetched(url, data.size, 4, dir = dir)))
+        }
+    }
+
+    @Test fun takesTheSameFilesAsTheTool() {
+        fun f(id: String, h: Int?, v: String, a: String, ext: String, more: String = "") = """{"format_id":"$id","height":${h ?: "null"},"vcodec":"$v","acodec":"$a","ext":"$ext","protocol":"https","url":"https://x.test/$id","filesize":5$more}"""
+        val all = listOf(f("139", null, "none", "mp4a", "m4a"), f("251", null, "none", "opus", "webm"), f("140", null, "none", "mp4a", "m4a"), f("6ch", null, "none", "mp4a", "m4a", ""","audio_channels":6"""),
+            f("18", 360, "avc1.4", "mp4a", "mp4"), f("243", 360, "vp9", "none", "webm"), f("137", 1080, "avc1.6", "none", "mp4"), f("248", 1080, "vp9", "none", "webm"), f("313", 2160, "vp9", "none", "webm"))
+        fun pick(kind: Kind, h: Int, l: List<String> = all) = FormatPicker.direct(JSONObject("""{"formats":[${l.joinToString()}]}"""), Job("1", "s", "t", kind, height = h))?.map { it.id }
+        assertEquals(listOf("137", "140"), pick(Kind.VIDEO, 1080))
+        assertEquals(listOf("313", "140"), pick(Kind.VIDEO, 2160))
+        assertEquals(listOf("18"), pick(Kind.VIDEO, 360))
+        assertEquals(listOf("140"), pick(Kind.AUDIO, 0))
+        assertNull(pick(Kind.VIDEO, 720))
+        assertNull("a stream", pick(Kind.VIDEO, 0, listOf(f("1", 720, "avc1", "mp4a", "mp4").replace("\"https\"", "\"m3u8_native\""))))
     }
 }

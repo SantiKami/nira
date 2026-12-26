@@ -33,6 +33,8 @@ class Settings(context: Context) {
     var clearOnExit by bool("clearOnExit", false)
     var playOn by bool("playOn", true)
     var autoUpdate by bool("autoUpdate", true)
+    /** How many connections one download may use at the same time, 1 to [MOST_CONNECTIONS]. */
+    var connections by number("connections", 8)
     var saveSubs by bool("saveSubs", true)
     var subLang by text("subLang", app.nira.browser.download.SubtitlePicker.FIRST)
     var welcomed by bool("welcomed", false)
@@ -77,6 +79,7 @@ class Settings(context: Context) {
 
     private fun bool(key: String, default: Boolean) = Pref(prefs.getBoolean(key, default)) { prefs.edit().putBoolean(key, it).apply() }
     private fun long(key: String) = Pref(prefs.getLong(key, 0)) { prefs.edit().putLong(key, it).apply() }
+    private fun number(key: String, default: Int) = Pref(prefs.getInt(key, default)) { prefs.edit().putInt(key, it).apply() }
     private fun text(key: String, default: String) = Pref(prefs.getString(key, null) ?: default) { prefs.edit().putString(key, it).apply() }
 
     private class Pref<T>(first: T, private val save: (T) -> Unit) : ReadWriteProperty<Any?, T> {
@@ -84,4 +87,6 @@ class Settings(context: Context) {
         override fun getValue(thisRef: Any?, property: KProperty<*>) = state
         override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) { state = value; save(value) }
     }
+
+    companion object { const val MOST_CONNECTIONS = 16 }
 }

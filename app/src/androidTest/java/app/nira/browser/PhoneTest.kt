@@ -25,6 +25,7 @@ import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -304,7 +305,7 @@ class PhoneTest {
     @Test fun savesAVideoFromAPageToTheGallery() {
         open("/video", "<video src='/clip.mp4' controls muted></video>")
         until("video noticed") { tab.hasVideo }
-        rule.onNodeWithText(rule.activity.getString(R.string.save_video)).performClick()
+        rule.onNodeWithContentDescription(rule.activity.getString(R.string.save_video)).performClick()
         val found = look()
         assertEquals(1, found.items.size)
         rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("download")).fetchSemanticsNodes().isNotEmpty() }
@@ -885,17 +886,44 @@ class PhoneTest {
         assertNull(facts(job, MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO))
     }
 
+    /** Pauses a file halfway, looks at what is there, and lets it go on. */
+    private fun pauseAndGoOn(connections: Int, look: (java.io.File) -> Unit): List<Long> {
+        app.settings.connections = connections
+        try {
+            val job = app.downloads.add("${site.root}/big.zip", "big.zip", Kind.FILE, mime = "application/zip")
+            until("some data") { app.downloads.get(job.id)!!.done > 1_500_000 }
+            app.downloads.pause(job.id)
+            Thread.sleep(1200)
+            look(app.downloads.dir(job.id))
+            val before = site.asked.size
+            app.downloads.resume(job.id)
+            val done = finish(job)
+            assertArrayEquals(site.big, app.contentResolver.openInputStream(Uri.parse(done.uri))!!.use { it.readBytes() })
+            return site.asked.drop(before).filter { it.startsWith("/big.zip@") }.map { it.substringAfter('@').toLong() }
+        } finally { app.settings.connections = 8 }
+    }
+
     @Test fun pausedFileContinuesWhereItStopped() {
-        val job = app.downloads.add("${site.root}/big.zip", "big.zip", Kind.FILE, mime = "application/zip")
-        until("some data") { app.downloads.get(job.id)!!.done > 500_000 }
-        app.downloads.pause(job.id)
-        Thread.sleep(800)
-        val had = app.downloads.dir(job.id).listFiles()!!.single().length()
-        assertTrue("$had", had in 500_000..5_500_000)
-        app.downloads.resume(job.id)
-        val done = finish(job)
-        assertTrue("asked=${site.asked}", site.asked.any { it == "/big.zip@$had" })
-        assertArrayEquals(site.big, app.contentResolver.openInputStream(Uri.parse(done.uri))!!.use { it.readBytes() })
+        var had = 0L
+        val again = pauseAndGoOn(1) { had = it.listFiles()!!.single().length() }
+        assertTrue("$had", had in 1_500_000..5_500_000)
+        assertEquals(listOf(had), again)
+    }
+
+    @Test fun fileOverManyConnections() {
+        var there = emptyList<Long>()
+        val again = pauseAndGoOn(4) { dir -> there = java.io.File(dir, "file.pieces").readLines().drop(1).map { it.toLong() shl 20 } }
+        assertTrue("asked=${site.asked}", site.asked.filter { it.startsWith("/big.zip@") }.toSet().size >= 4)
+        // The first question only finds out whether the file is still the same.
+        assertTrue("there=$there again=$again", there.size < 6 && again.drop(1).none { it in there })
+    }
+
+    @Test fun choosesHowManyConnections() {
+        ui { state.go(Place.SETTINGS) }
+        rule.onNodeWithTag("connections").performScrollTo().performClick()
+        rule.onNodeWithText("16").performScrollTo().performClick()
+        until("16") { app.settings.connections == 16 }
+        ui { app.settings.connections = 8 }
     }
 
     @Test fun saysSoWhenThereIsNoVideo() {

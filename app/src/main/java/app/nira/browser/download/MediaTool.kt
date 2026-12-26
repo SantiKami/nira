@@ -11,7 +11,11 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 
 /** yt-dlp and FFmpeg, unpacked on first use. All calls block: use a background thread. */
 class MediaTool(private val context: Context) {
@@ -44,10 +48,31 @@ class MediaTool(private val context: Context) {
         if (again) block() else throw e
     }
 
-    fun look(url: String, referer: String?): List<MediaInfo> {
-        // Asked about this one a moment ago?
-        known(url).takeIf { it.exists() && fresh(it) }?.let { f -> runCatching { FormatPicker.parse(JSONObject(f.readText()), url, referer, context.nira.settings.subLang) }.getOrNull()?.ifEmpty { null }?.let { return it } }
-        return withFreshTool { ask(url, referer) }
+    private val asking = ConcurrentHashMap<String, Any>()
+    private val checked = ConcurrentHashMap<String, Long>()
+
+    /** Someone who asks for what is being asked already gets that answer. */
+    fun look(url: String, referer: String?): List<MediaInfo> = remembered(url, referer) ?: synchronized(asking.getOrPut(url) { Any() }) { remembered(url, referer) ?: withFreshTool { ask(url, referer) } }
+
+    private fun remembered(url: String, referer: String?) = known(url).takeIf { it.exists() && fresh(it) }?.let { f ->
+        runCatching { FormatPicker.parse(JSONObject(f.readText()), url, referer, context.nira.settings.subLang) }.getOrNull()?.ifEmpty { null }
+    }
+
+    /**
+     * Gets the addresses of a video while someone is still choosing.
+     * Of some videos YouTube gives the quick way addresses that end after the first megabyte. One question about the end of a file tells; then the long way is needed.
+     */
+    fun getReady(url: String, referer: String?) {
+        look(url, referer)
+        if (!UrlTools.isYouTube(url)) return
+        synchronized(asking.getOrPut(url) { Any() }) {
+            val f = known(url)
+            if (!f.exists() || checked[url] == f.lastModified()) return
+            val one = FormatPicker.sample(JSONObject(f.readText())) ?: return
+            val good = runCatching { connect(one, one.bytes - 1, one.bytes).run { try { responseCode == 206 } finally { disconnect() } } }.getOrDefault(true)
+            if (!good) { android.util.Log.i("Nira", "quick addresses end early"); withFreshTool { ask(url, referer, quick = false) } }
+            checked[url] = f.lastModified()
+        }
     }
 
     private fun ask(url: String, referer: String?): List<MediaInfo> {
@@ -99,10 +124,105 @@ class MediaTool(private val context: Context) {
     private fun known(url: String) = File(knownDir.apply { mkdirs() }, Integer.toHexString(url.hashCode()) + url.length + ".json")
 
     /** Runs one job inside [dir]; call again with the same folder to continue where it stopped. */
-    fun fetch(job: Job, dir: File, onProgress: (Progress?) -> Unit): File {
+    fun fetch(job: Job, dir: File, wanted: () -> Boolean, onProgress: (Progress?) -> Unit): File {
         dir.mkdirs()
-        // Chosen from what the page told, so the site hasn't been asked yet. The answer of this is what is saved from.
-        if (UrlTools.isYouTube(job.source) && !known(job.source).run { exists() && fresh(this) }) look(job.source, job.referer)
+        if (!fetchDirect(job, dir, wanted, onProgress)) fetchWithTool(job, dir, onProgress)
+        return dir.listFiles().orEmpty()
+            .filter { it.name.startsWith("media.") && FileNames.mime(it.extension).let { m -> m.startsWith("video/") || m.startsWith("audio/") } && !Regex("\\.f[^.]+\\.\\w+$|\\.temp\\.").containsMatchIn(it.name) }
+            .maxByOrNull { it.length() } ?: error("no media file produced")
+    }
+
+    /**
+     * Fetches the files over several connections without yt-dlp, which would first need seconds to start; it only puts them together.
+     * @return false when this way isn't possible; what it left behind is gone then
+     */
+    private fun fetchDirect(job: Job, dir: File, wanted: () -> Boolean, onProgress: (Progress?) -> Unit): Boolean {
+        val youTube = UrlTools.isYouTube(job.source)
+        if (!youTube && context.nira.settings.useSiteLogin) return false
+        fun begun() = dir.listFiles().orEmpty().filter { it.name.startsWith("direct-") }
+        fun giveUp(): Boolean { begun().forEach { it.delete() }; return false }
+        val info = known(job.source)
+        // Another way was begun by an earlier version.
+        if (begun().isEmpty() && dir.listFiles().orEmpty().any { it.name.startsWith("media.") && it.name.endsWith(".part") }) return false
+        var thai: Thread? = null
+        try {
+            for (turn in 1..2) {
+                // Chosen from what the page told, so the site may not have been asked yet.
+                if (youTube) { if (turn == 1) getReady(job.source, job.referer) else synchronized(asking.getOrPut(job.source) { Any() }) { withFreshTool { ask(job.source, job.referer, quick = false) } } }
+                else if (begun().isNotEmpty()) look(job.source, job.referer)
+                if (!wanted()) error("stopped")
+                if (!info.exists() || !fresh(info)) return giveUp()
+                val page = info.copyTo(File(dir, "info.json"), overwrite = true)
+                val files = FormatPicker.direct(JSONObject(page.readText()), job) ?: return giveUp()
+                // Making subtitles takes a while. The video doesn't have to wait for that.
+                if (thai == null) { val copy = page.copyTo(File(dir, "thai.json"), overwrite = true); thai = thread(name = "thai") { runCatching { withThai(job, dir, copy) } } }
+                try {
+                    get(files, dir, wanted, onProgress)
+                } catch (e: Exception) {
+                    if (!wanted()) throw e
+                    android.util.Log.i("Nira", "direct, turn $turn: $e")
+                    // Asked again when the network is back; the pieces stay.
+                    if (Trouble.from(e.message) == Trouble.OFFLINE) { if (youTube) info.delete(); throw e }
+                    if (turn == 2 || !youTube) return giveUp()
+                    continue
+                }
+                onProgress(null)
+                thai.join()
+                if (!wanted()) error("stopped")
+                prepare()
+                // The video is here already; whatever goes wrong with subtitles must not cost it.
+                val whole = runCatching { withThai(job, dir, page) }.getOrNull() ?: page
+                val ids = files.joinToString("+") { it.id }
+                try { run(job, dir, whole, {}, ids) } catch (e: YoutubeDLException) {
+                    // Subtitles that can't be put in are left out.
+                    if (job.subs == null || !wanted()) throw e
+                    android.util.Log.w("Nira", "without subtitles", e)
+                    run(job.copy(subs = null), dir, page, {}, ids)
+                }
+                return true
+            }
+            return giveUp()
+        } finally { thai?.join() }
+    }
+
+    private fun get(files: List<Direct>, dir: File, wanted: () -> Boolean, onProgress: (Progress?) -> Unit) {
+        var before = 0L
+        val all = files.sumOf { it.bytes }.takeIf { files.all { f -> f.bytes > 0 } }
+        for (f in files) {
+            // The names yt-dlp gives them: it takes what is there.
+            val done = File(dir, if (files.size > 1) "media.f${f.id}.${f.ext}" else "media.${f.ext}")
+            if (!done.exists()) {
+                // YouTube may want the first call to wait a moment.
+                while (System.currentTimeMillis() < f.readyAt) { if (!wanted()) error("stopped"); Thread.sleep(100) }
+                val part = File(dir, "direct-${f.id}.part")
+                val list = File(dir, "direct-${f.id}.pieces")
+                // One long request is slowed down by YouTube; yt-dlp too asks for 10 MB at a time.
+                val span = if (UrlTools.host(f.url).endsWith(".googlevideo.com")) 10L shl 20 else Long.MAX_VALUE
+                val first = connect(f, 0, if (span < f.bytes) span else null)
+                try {
+                    val total = Pieces.total(first)
+                    check(first.responseCode == 206 && total > 0 && (f.bytes == 0L || f.bytes == total)) { "HTTP ${first.responseCode}, $total bytes" }
+                    Pieces(part, list, total, first.getHeaderField("Last-Modified"), span) { from, to -> connect(f, from, to) }
+                        .fetch(context.nira.settings.connections, first, wanted, Pieces.speed { n, speed -> onProgress(Progress(before + n, all ?: total, speed)) })
+                } finally { first.disconnect() }
+                check(part.renameTo(done)) { "no room" }
+                list.delete()
+            }
+            before += done.length()
+        }
+    }
+
+    /** @param to the byte after the last one wanted */
+    private fun connect(f: Direct, from: Long, to: Long?) = (URL(f.url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 10_000; readTimeout = 20_000
+        f.headers.forEach(::setRequestProperty)
+        setRequestProperty("Accept-Encoding", "identity")
+        setRequestProperty("Range", "bytes=$from-${to?.let { it - 1 } ?: ""}")
+    }
+
+    private fun fetchWithTool(job: Job, dir: File, onProgress: (Progress?) -> Unit) {
+        // The answer of this is what is saved from.
+        if (UrlTools.isYouTube(job.source)) look(job.source, job.referer)
         val info = known(job.source).takeIf { it.exists() && fresh(it) }
         val quick = info != null && try { prepare(); run(job, dir, withThai(job, dir, info) ?: info, onProgress); true } catch (e: YoutubeDLException) { if (Trouble.from(e.message) == Trouble.CHECK) throw e; info.delete(); false }
         if (!quick) try { withFreshTool { prepare(); run(job, dir, withThai(job, dir, null), onProgress) } } catch (e: YoutubeDLException) {
@@ -110,9 +230,6 @@ class MediaTool(private val context: Context) {
             if (job.subs == null || !Regex("subtitle|postprocess", RegexOption.IGNORE_CASE).containsMatchIn(e.message.orEmpty())) throw e
             run(job.copy(subs = null), dir, null, onProgress)
         }
-        return dir.listFiles().orEmpty()
-            .filter { it.name.startsWith("media.") && FileNames.mime(it.extension).let { m -> m.startsWith("video/") || m.startsWith("audio/") } && !Regex("\\.f[^.]+\\.\\w+$|\\.temp\\.").containsMatchIn(it.name) }
-            .maxByOrNull { it.length() } ?: error("no media file produced")
     }
 
     /**
@@ -149,15 +266,16 @@ class MediaTool(private val context: Context) {
         } catch (e: Exception) { if (Trouble.from(e.message) == Trouble.CHECK) throw e; android.util.Log.w("Nira", "no Thai subtitles", e); null } catch (e: LinkageError) { null }
     }
 
-    private fun run(job: Job, dir: File, info: File?, onProgress: (Progress?) -> Unit) {
+    /** @param formats exactly these, which are in [dir] already */
+    private fun run(job: Job, dir: File, info: File?, onProgress: (Progress?) -> Unit, formats: String? = null) {
         withCookies(job.source) { cookies ->
             val r = request(job.source.takeIf { info == null }, job.referer, cookies)
             info?.let { sameRoad(r, job.source, it).addOption("--load-info-json", it.path) }
             r
                 .addOption("--no-playlist").addOption("--continue").addOption("--no-mtime").addOption("--newline")
                 .addOption("--progress-template", Progress.TEMPLATE)
-                .addOption("--concurrent-fragments", Runtime.getRuntime().availableProcessors().coerceIn(4, 8)).addOption("--retries", 5).addOption("--fragment-retries", 10)
-                .addOption("-f", FormatPicker.selector(job))
+                .addOption("--concurrent-fragments", context.nira.settings.connections).addOption("--retries", 5).addOption("--fragment-retries", 10)
+                .addOption("-f", formats ?: FormatPicker.selector(job))
                 .addOption("-o", File(dir, "media.%(ext)s").path)
                 .addOption("--embed-metadata")
             if (job.kind == Kind.AUDIO) {

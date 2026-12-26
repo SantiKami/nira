@@ -15,6 +15,8 @@ import androidx.media3.session.SessionToken
 import app.nira.browser.data.Playlists
 import app.nira.browser.data.Repeat
 import app.nira.browser.data.WhenOver
+import app.nira.browser.download.Part
+import app.nira.browser.ui.Sheet
 import android.media.AudioManager
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
@@ -601,6 +603,23 @@ class PhoneTest {
         assertTrue("from the start when played again", time in 0.2..4.0 && js("V.paused") == false)
         over(WhenOver.AGAIN); js("V.playbackRate=1;V.currentTime=5;1"); Thread.sleep(2500)
         assertTrue("over and over", time in 0.2..4.0 && js("V.paused") == false); assertEquals(0, js("over"))
+    }
+
+    @Test fun oneSongOfALongVideoOverAndOver() {
+        pretend("https://m.youtube.com/watch?v=song-aaaaaa", "<video src='${site.root}/clip.mp4' muted playsinline></video><script>var over=0,V=document.querySelector('video');V.onended=function(){over++};window.ytcfg={get:function(){return {}}};" +
+            "function mark(t,at){return {macroMarkersListItemRenderer:{title:{simpleText:t},onTap:{watchEndpoint:{startTimeSeconds:at}}}}}" +
+            "window.fetch=function(){return Promise.resolve({json:function(){return {a:[mark('First',0),mark('Second',2),mark('Third',4)]}}})}</script><div onclick='V.play()' $everywhere>play</div>")
+        tapPage(); app.settings.loopPart = true
+        try {
+            rule.runOnUiThread { rule.activity.state.sheet = Sheet.PARTS }
+            rule.waitUntil(8000) { rule.onAllNodes(hasText("Second")).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Second").performClick()
+            val seen = (1..30).map { Thread.sleep(200); time }.drop(5)
+            assertTrue("stays inside $seen", seen.all { it in 1.7..4.4 }); assertTrue("goes back $seen", seen.zipWithNext().any { (a, b) -> b < a - 1 })
+            ui { tab.playPart(Part("Third", 4, null), true) }
+            Thread.sleep(4000); assertEquals("the last one too", 0, js("over")); assertTrue("$time", time >= 3.7)
+            js("V.currentTime=1;1"); Thread.sleep(2600); assertTrue("moved away by hand: plays on, $time", time > 2.2)
+        } finally { app.settings.loopPart = false }
     }
 
     @Test fun ownPlaylistIsPlayedToItsEnd() {

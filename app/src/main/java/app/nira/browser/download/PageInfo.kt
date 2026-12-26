@@ -15,7 +15,7 @@ object PageInfo {
 
     /** The video that is open, and how much of it is left. Nothing for a loop, a live stream or while it is paused. */
     const val SONG = """(function(){var v=document.querySelector('video'),q=new URLSearchParams(location.search);
-if(!v||location.pathname!='/watch'||!q.get('v')||v.loop||v.paused||v.ended||!isFinite(v.duration))return null;
+if(!v||location.pathname!='/watch'||!q.get('v')||v.loop||v.paused||v.ended||!isFinite(v.duration)||window[Symbol.for('nira:part')])return null;
 return {id:q.get('v'),list:q.get('list'),left:Math.round((v.duration-v.currentTime)/(v.playbackRate||1)*1000)}})()"""
 
     /** The rows of the list beside the video, and whose turn it is. */
@@ -45,7 +45,7 @@ window[k]={id:w.videoId,list:w.playlistId}}).catch(function(){window[k]={}})})($
      */
     fun whenOver(over: WhenOver) = """(function(over){var k=Symbol.for('nira:over');if(k in window){window[k]=over;return}
 Object.defineProperty(window,k,{value:over,writable:true});$ROWS
-function mine(v){return window[k]!='SUGGESTED'&&!window[Symbol.for('nira:hold')]&&location.pathname=='/watch'&&v.tagName=='VIDEO'&&isFinite(v.duration)&&v.duration>0&&!v.loop&&!document.querySelector('.ad-showing')}
+function mine(v){return window[k]!='SUGGESTED'&&!window[Symbol.for('nira:hold')]&&!window[Symbol.for('nira:part')]&&location.pathname=='/watch'&&v.tagName=='VIDEO'&&isFinite(v.duration)&&v.duration>0&&!v.loop&&!document.querySelector('.ad-showing')}
 function left(v){return (v.duration-v.currentTime)/(v.playbackRate||1)}
 function next(){var q=new URLSearchParams(location.search);if(!own(q.get('list')))return null;
 if(!rows().length||document.querySelector('[class*=playlist-engagement-panel] button[aria-pressed=true]'))return 'page';
@@ -54,6 +54,32 @@ return at<0||l[at+1]?'page':window[k]=='AGAIN'&&l.length>1?l[0]:null}
 function back(v){v.currentTime=0;if(window[k]=='AGAIN'){var p=v.play();if(p)p.catch(function(){})}else v.pause()}
 document.addEventListener('timeupdate',function(e){var v=e.target;if(!mine(v)||v.paused||left(v)>.6||next())return;back(v)},true);
 document.addEventListener('ended',function(e){var v=e.target;if(!mine(v))return;var n=next();if(n=='page')return;e.stopImmediatePropagation();if(n)n.a.click();else back(v)},true)})("$over")"""
+
+    /** Asks YouTube for the songs inside a long video: its own list, and what the description says. The answer lands where [PARTS] finds it. */
+    fun askParts(id: String) = """(function(id){var k=Symbol.for('nira:parts');window[k]=null;
+function find(x,n,out){if(!x||typeof x!='object')return out;for(var i in x){if(i===n)out.push(x[i]);else find(x[i],n,out)}return out}
+function text(t){return t?t.simpleText||(t.runs||[]).map(function(r){return r.text}).join(''):''}
+fetch('/youtubei/v1/next?prettyPrint=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({context:ytcfg.get('INNERTUBE_CONTEXT'),videoId:id})}).then(function(r){return r.json()}).then(function(j){
+var v=document.querySelector('video');window[k]={long:v&&isFinite(v.duration)&&!document.querySelector('.ad-showing')?v.duration:0,marks:find(j,'macroMarkersListItemRenderer',[]).map(function(m){return {at:((m.onTap||{}).watchEndpoint||{}).startTimeSeconds,title:text(m.title)}}).filter(function(m){return m.at>=0}),
+text:find(j,'attributedDescriptionBodyText',[]).concat(find(j,'attributedDescription',[])).map(function(d){return d.content||''})[0]||''}}).catch(function(){window[k]={}})})(${JSONObject.quote(id)})"""
+    const val PARTS = "window[Symbol.for('nira:parts')]"
+
+    /** Which part of the video is played over and over, if any, and where the video is. */
+    const val PART = """(function(){var v=document.querySelector('video'),p=window[Symbol.for('nira:part')];return {at:v?v.currentTime:0,loop:!!p}})()"""
+
+    /** Plays the video from [from]. With [loop] it goes back there at [to], until the video is moved to somewhere else or another one is opened. */
+    fun playPart(id: String, from: Int, to: Int?, loop: Boolean, move: Boolean) = """(function(id,from,to,loop,move){var k=Symbol.for('nira:part'),v=document.querySelector('video');if(!v)return;
+if(!(k in window)){Object.defineProperty(window,k,{value:null,writable:true});
+var busy=function(){return !window[k]||window[Symbol.for('nira:hold')]||document.querySelector('.ad-showing')};
+document.addEventListener('timeupdate',function(e){var v=e.target,p=window[k],t=v.currentTime;if(busy()||v.seeking)return;
+if(new URLSearchParams(location.search).get('v')!=p.id){window[k]=null;return}
+// YouTube's player shows another time for a moment when it reloads: only a while elsewhere means that someone moved it.
+if(t<p.from-1||t>p.to+2){p.out=p.out||Date.now();if(Date.now()-p.out>1500)window[k]=null;return}
+p.out=0;
+if(t>=Math.min(p.to-.2,v.duration-1))v.currentTime=p.from},true);
+document.addEventListener('ended',function(e){if(busy())return;e.stopImmediatePropagation();e.target.currentTime=window[k].from;e.target.play()},true)}
+window[k]=null;if(move)v.currentTime=from;if(loop)window[k]={id:id,from:from,to:to||1e9};
+if(move){var p=v.play();if(p)p.catch(function(){})}})(${JSONObject.quote(id)},$from,$to,$loop,$move)"""
 
     /** Keeps the page's video silent, whatever the page does; with [still] it also stops as soon as it starts. */
     fun hush(on: Boolean, still: Boolean) = """(function(on,still){var k=Symbol.for('nira:hold'),p=document.querySelector('video');

@@ -57,6 +57,9 @@ class Settings(context: Context) {
         get() = Repeat.entries.firstOrNull { it.name == repeatName } ?: Repeat.ALL
         set(v) { repeatName = v.name }
 
+    /** A song picked inside a long video is played over and over. */
+    var loopPart by bool("loopPart", false)
+
     private var overName by text("whenOver", WhenOver.SUGGESTED.name)
     var whenOver: WhenOver
         get() = WhenOver.entries.firstOrNull { it.name == overName } ?: WhenOver.SUGGESTED

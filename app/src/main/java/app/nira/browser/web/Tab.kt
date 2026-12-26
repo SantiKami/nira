@@ -38,6 +38,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.nira.browser.download.MediaInfo
 import app.nira.browser.download.PageInfo
+import app.nira.browser.download.Part
+import app.nira.browser.download.Parts
 import app.nira.browser.nira
 import app.nira.browser.play.PagePlayService
 import app.nira.browser.play.PlaybackService
@@ -174,6 +176,15 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     /** Tells the open page what to do at the end of a video. */
     fun tellWhenOver() { if (UrlTools.isYouTube(url)) web?.evaluateJavascript(PageInfo.whenOver(settings.whenOver), null) }
+    /** The songs inside the open video; empty when nobody wrote down where they are. */
+    suspend fun parts(): List<Part> {
+        web?.evaluateJavascript(PageInfo.askParts(PageInfo.videoId(url) ?: return emptyList()), null)
+        repeat(40) { delay(250); ask(PageInfo.PARTS)?.let { o -> return Parts.read(o) } }
+        return emptyList()
+    }
+    /** Where the video is, in seconds, and whether a part of it is played over and over. */
+    suspend fun part(): Pair<Double, Boolean>? = ask(PageInfo.PART)?.run { getDouble("at") to getBoolean("loop") }
+    fun playPart(p: Part, loop: Boolean, move: Boolean = true) { web?.evaluateJavascript(PageInfo.playPart(PageInfo.videoId(url) ?: return, p.from, p.to, loop, move), null) }
     fun hush(on: Boolean, still: Boolean = false) { web?.evaluateJavascript(PageInfo.hush(on, still), null) }
     fun go(to: Song) { web?.evaluateJavascript(PageInfo.go(to.id, to.list), null) }
     /** The song is what is open, or what is just being opened. */

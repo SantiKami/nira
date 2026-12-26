@@ -226,4 +226,11 @@
     <string name="over_suggested">เล่นเรื่องที่ YouTube แนะนำ</string>
     <string name="over_stop">หยุด ไม่เล่นเรื่องอื่น</string>
     <string name="over_again">เล่นเรื่องเดิมซ้ำ</string>
+    <string name="parts">ช่วงเพลงในวิดีโอ</string>
+    <string name="parts_b">เลือกเพลงในวิดีโอยาว และวนซ้ำได้</string>
+    <string name="parts_none">วิดีโอนี้ไม่ได้บอกช่วงเวลาของเพลงไว้</string>
+    <string name="parts_loop">วนซ้ำช่วงที่เลือก</string>
+    <string name="parts_loop_b">เล่นเพลงนี้ซ้ำไปเรื่อย ๆ จนกว่าจะปิดหรือเลือกช่วงอื่น</string>
+    <string name="part_n">เพลงที่ %d</string>
+    <string name="part_now">กำลังเล่น</string>
 </resources>

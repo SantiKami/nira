@@ -1,5 +1,11 @@
 package app.nira.browser.ui
 
+import kotlinx.coroutines.delay
+import app.nira.browser.download.Part
+import app.nira.browser.download.PageInfo
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -194,6 +200,7 @@ fun Sheets(state: AppState, onSave: (MediaInfo, Kind, Int, String, Long, String?
                 Sheet.SHIELDS -> ShieldsSheet(state)
                 Sheet.MENU -> MenuSheet(state, onShare)
                 Sheet.MEDIA -> MediaSheet(state, onSave)
+                Sheet.PARTS -> PartsSheet(state)
             }
         }
     }
@@ -246,6 +253,7 @@ private fun MenuSheet(state: AppState, onShare: (String) -> Unit) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Row1(Icons.Rounded.Home, stringResource(R.string.home), onClick = { tab.home(); close() })
     }
+    if (PageInfo.videoId(tab.url) != null && "/watch" in tab.url) Row1(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.parts), Modifier.testTag("parts"), note = stringResource(R.string.parts_b), onClick = { state.sheet = Sheet.PARTS })
     Row1(Icons.Rounded.Add, stringResource(R.string.new_tab), onClick = { state.browser.add(); close() })
     Row1(Icons.Rounded.Download, stringResource(R.string.downloads), onClick = { state.go(Place.DOWNLOADS) })
     Row1(Icons.Rounded.CollectionsBookmark, stringResource(R.string.library), onClick = { state.go(Place.LIBRARY) })
@@ -255,6 +263,32 @@ private fun MenuSheet(state: AppState, onShare: (String) -> Unit) {
     }
     Row1(Icons.Rounded.Settings, stringResource(R.string.settings), onClick = { state.go(Place.SETTINGS) })
     Row1(Icons.Rounded.Info, stringResource(R.string.s_about), Modifier.testTag("about"), note = updateStatus(state), onClick = { state.go(Place.ABOUT) })
+}
+
+/** The songs of a long video: tap one to hear it, over and over if wanted. */
+@Composable
+private fun PartsSheet(state: AppState) {
+    val tab = state.browser.current
+    val settings = state.app.settings
+    var parts by remember { mutableStateOf<List<Part>?>(null) }
+    var at by remember { mutableStateOf(-1.0) }
+    LaunchedEffect(tab) { parts = tab.parts() }
+    LaunchedEffect(tab) { while (true) { tab.part()?.let { at = it.first }; delay(1000) } }
+    Text(stringResource(R.string.parts), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleLarge)
+    val list = parts
+    if (list.isNullOrEmpty()) return Text(stringResource(if (list == null) R.string.working else R.string.parts_none), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val now = list.lastOrNull { it.from <= at }
+    val loop = { on: Boolean -> settings.loopPart = on; now?.let { tab.playPart(it, on, move = false) }; Unit }
+    Row1(Icons.Rounded.RepeatOne, stringResource(R.string.parts_loop), Modifier.testTag("loopPart"), note = stringResource(R.string.parts_loop_b), onClick = { loop(!settings.loopPart) }) { Switch(settings.loopPart, loop) }
+    HorizontalDivider()
+    list.forEachIndexed { i, p ->
+        Row(Modifier.fillMaxWidth().clickable { tab.playPart(p, settings.loopPart); state.sheet = null }.heightIn(min = 56.dp).padding(horizontal = 24.dp, vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            val color = if (p == now) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            Text(android.text.format.DateUtils.formatElapsedTime(p.from.toLong()), color = color, style = MaterialTheme.typography.bodyMedium)
+            Text(p.title.ifEmpty { stringResource(R.string.part_n, i + 1) }, Modifier.weight(1f), color, style = MaterialTheme.typography.bodyLarge)
+            if (p == now) Icon(Icons.Rounded.GraphicEq, stringResource(R.string.part_now), tint = color)
+        }
+    }
 }
 
 @Composable

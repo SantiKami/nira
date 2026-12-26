@@ -265,4 +265,14 @@ class RulesTest {
         assertTrue(list("! Title: Nira\n||ads.example^")); assertTrue(list("[Adblock Plus 2.0]\n! x"))
         assertFalse(list("\n  <!DOCTYPE html><title>Wi-Fi</title>")); assertFalse(list(""))
     }
+
+    @Test fun songsInsideALongVideo() {
+        fun read(marks: String, text: String) = app.nira.browser.download.Parts.read(org.json.JSONObject().put("marks", org.json.JSONArray(marks)).put("text", text)).map { Triple(it.title, it.from, it.to) }
+        assertEquals("YouTube's own list, which comes twice", listOf(Triple("A", 0, 200), Triple("B", 200, null)),
+            read("""[{"at":0,"title":"A"},{"at":200,"title":"B"},{"at":0,"title":"A"},{"at":200,"title":"B"}]""", "0:00 x\n1:00 y\n2:00 z"))
+        assertEquals("the description", listOf(Triple("1. เพลงแรก", 0, 225), Triple("เพลงสอง", 225, 3725), Triple("", 3725, null)),
+            read("[]", "รวมเพลง 2026\n00:00 1. เพลงแรก\n[03:45 - 07:10] เพลงสอง\n0:30 ย้อนกลับ\n1:02:05\nhttps://example.com"))
+        assertEquals("written for a longer video", emptyList<Any>(), app.nira.browser.download.Parts.read(org.json.JSONObject().put("long", 47.9).put("text", "0:00 a\n3:53 b\n8:37 c")))
+        assertEquals("one time is no list", emptyList<Any>(), read("[]", "Live at 19:30 tonight"))
+    }
 }

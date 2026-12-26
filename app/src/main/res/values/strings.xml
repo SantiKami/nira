@@ -226,4 +226,11 @@
     <string name="over_suggested">Play what YouTube suggests</string>
     <string name="over_stop">Stop there</string>
     <string name="over_again">Play it again</string>
+    <string name="parts">Songs in this video</string>
+    <string name="parts_b">Pick a song in a long video, and repeat it</string>
+    <string name="parts_none">Nobody wrote down where the songs are in this video</string>
+    <string name="parts_loop">Repeat the song</string>
+    <string name="parts_loop_b">Until you turn it off or pick another</string>
+    <string name="part_n">Song %d</string>
+    <string name="part_now">Playing</string>
 </resources>

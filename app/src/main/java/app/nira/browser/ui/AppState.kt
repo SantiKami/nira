@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class Place { BROWSE, SEARCH, TABS, DOWNLOADS, LIBRARY, SETTINGS, ABOUT, LICENCES }
-enum class Sheet { SHIELDS, MENU, MEDIA }
+enum class Sheet { SHIELDS, MENU, MEDIA, PARTS }
 
 sealed interface Question {
     data class LeaveApp(val site: String, val uri: String) : Question

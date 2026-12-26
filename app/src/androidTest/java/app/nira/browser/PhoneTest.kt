@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.nira.browser.data.Playlists
 import app.nira.browser.data.Repeat
+import app.nira.browser.data.WhenOver
 import android.media.AudioManager
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
@@ -75,7 +76,7 @@ class PhoneTest {
         ui { state.browser.closeAll(); state.browse() }
     }
 
-    @After fun tearDown() { app.downloads.jobs.value.forEach { app.downloads.remove(it.id, true) }; app.playlists.all.value.forEach { app.playlists.delete(it.id) }; app.settings.repeat = Repeat.ALL; site.close() }
+    @After fun tearDown() { app.downloads.jobs.value.forEach { app.downloads.remove(it.id, true) }; app.playlists.all.value.forEach { app.playlists.delete(it.id) }; app.settings.repeat = Repeat.ALL; app.settings.whenOver = WhenOver.SUGGESTED; site.close() }
 
     private fun <T> ui(f: () -> T): T = rule.runOnUiThread(f)
 
@@ -583,6 +584,41 @@ class PhoneTest {
         assertTrue("a song that sounded " + js("location.search"), song > 0)
         assertEquals("heard", false, js("V.paused||V.muted"))
         assertEquals("the page knows what came before", steps + song, js("history.length"))
+    }
+
+    private fun over(what: WhenOver) = ui { app.settings.whenOver = what; tab.tellWhenOver() }
+
+    @Test fun nothingSuggestedFollowsWhenNotWanted() {
+        songs("/clip.mp4", "/clip.mp4")
+        over(WhenOver.STOP)
+        device.pressHome()
+        val end = System.currentTimeMillis() + 20_000
+        while (js("V.paused") != true && System.currentTimeMillis() < end) Thread.sleep(200)
+        Thread.sleep(1500)
+        assertEquals("stopped, back at the start", true, js("V.paused&&V.currentTime<.1"))
+        assertEquals("the page never learns that it is over", 0, js("over")); assertFalse(ui { PagePlayService.carries(tab) })
+        js("V.play();1"); Thread.sleep(1000)
+        assertTrue("from the start when played again", time in 0.2..4.0 && js("V.paused") == false)
+        over(WhenOver.AGAIN); js("V.playbackRate=1;V.currentTime=5;1"); Thread.sleep(2500)
+        assertTrue("over and over", time in 0.2..4.0 && js("V.paused") == false); assertEquals(0, js("over"))
+    }
+
+    @Test fun ownPlaylistIsPlayedToItsEnd() {
+        fun list(now: Int, name: String) {
+            val rows = listOf("song-aaaaaa", "song-bbbbbb").mapIndexed { i, id -> "<ytm-playlist-panel-video-renderer aria-selected=${i == now}><a href='/watch?v=$id&list=$name'>$id</a></ytm-playlist-panel-video-renderer>" }.joinToString("")
+            pretend("https://m.youtube.com/watch?v=${if (now == 0) "song-aaaaaa" else "song-bbbbbb"}&list=$name", "<video src='${site.root}/clip.mp4' muted playsinline></video><script>var over=0,went='',V=document.querySelector('video');V.onended=function(){over++};" +
+                "document.addEventListener('click',function(e){var a=e.target.closest('a');if(a){e.preventDefault();went=a.textContent}})</script><div onclick='V.currentTime=4;V.play()' $everywhere>play</div>$rows")
+            ui { tab.tellWhenOver() }; tapPage()
+            val end = System.currentTimeMillis() + 12_000
+            while (js("over>0||went!=''||V.paused&&V.currentTime<.1&&V.played.length>0") != true && System.currentTimeMillis() < end) Thread.sleep(200)
+            Thread.sleep(700)
+        }
+        over(WhenOver.STOP)
+        list(0, "PLmine"); assertEquals("the page goes on to the next of the list", 1, js("over"))
+        list(0, "RDmix"); assertEquals("a mix is only suggestions", 0, js("over")); assertEquals(true, js("V.paused"))
+        list(1, "PLmine"); assertEquals("stops after the last", 0, js("over")); assertEquals(true, js("V.paused"))
+        over(WhenOver.AGAIN)
+        list(1, "PLmine"); assertEquals("starts the list again", "song-aaaaaa", js("went")); assertEquals(0, js("over"))
     }
 
     @Test fun pagePlaysOnWhenTheNextSongCannotBeHad() {

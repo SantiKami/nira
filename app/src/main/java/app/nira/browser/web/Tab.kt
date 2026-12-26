@@ -162,7 +162,7 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     suspend fun songAfter(it: Song): Song? {
         if (!UrlTools.isYouTube(url)) return null
-        web?.evaluateJavascript(PageInfo.askNext(it.id, it.list), null)
+        web?.evaluateJavascript(PageInfo.askNext(it.id, it.list, settings.whenOver), null)
         repeat(40) { delay(250); ask(PageInfo.ANSWER)?.let { o -> return song(o) } }
         return null
     }
@@ -172,6 +172,8 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     fun unmute(on: Boolean = true) { web?.evaluateJavascript("(function(){var p=document.querySelector('#movie_player'),v=document.querySelector('video');if($on&&p&&p.unMute)p.unMute();if(v)v.muted=${!on}})()", null) }
 
+    /** Tells the open page what to do at the end of a video. */
+    fun tellWhenOver() { if (UrlTools.isYouTube(url)) web?.evaluateJavascript(PageInfo.whenOver(settings.whenOver), null) }
     fun hush(on: Boolean, still: Boolean = false) { web?.evaluateJavascript(PageInfo.hush(on, still), null) }
     fun go(to: Song) { web?.evaluateJavascript(PageInfo.go(to.id, to.list), null) }
     /** The song is what is open, or what is just being opened. */
@@ -337,6 +339,7 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
     }
 
     private fun lookAtPage(w: WebView) {
+        tellWhenOver()
         val page = pageUrl
         w.evaluateJavascript(PageScripts.LOOK) { answer ->
             val o = runCatching { JSONObject(answer) }.getOrNull() ?: return@evaluateJavascript

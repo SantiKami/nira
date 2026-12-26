@@ -222,4 +222,8 @@
     <string name="s_play_b">Sound goes on when you leave the app or lock the screen</string>
     <string name="note_finished">Finished downloads</string>
     <plurals name="downloading_n"><item quantity="one">Downloading %d item</item><item quantity="other">Downloading %d items</item></plurals>
+    <string name="s_over">When a YouTube video ends</string>
+    <string name="over_suggested">Play what YouTube suggests</string>
+    <string name="over_stop">Stop there</string>
+    <string name="over_again">Play it again</string>
 </resources>

@@ -19,6 +19,9 @@ enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 /** What a playlist does at the end of a song or of the list. */
 enum class Repeat { ALL, ONE, OFF }
 
+/** What YouTube does when a video is over. A playlist is always played on to its end; one that YouTube mixes itself is only suggestions. */
+enum class WhenOver { SUGGESTED, STOP, AGAIN }
+
 /** Preferences that the screens can observe directly. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -53,6 +56,11 @@ class Settings(context: Context) {
     var repeat: Repeat
         get() = Repeat.entries.firstOrNull { it.name == repeatName } ?: Repeat.ALL
         set(v) { repeatName = v.name }
+
+    private var overName by text("whenOver", WhenOver.SUGGESTED.name)
+    var whenOver: WhenOver
+        get() = WhenOver.entries.firstOrNull { it.name == overName } ?: WhenOver.SUGGESTED
+        set(v) { overName = v.name }
 
     private var themeName by text("theme", ThemeChoice.SYSTEM.name)
     var theme: ThemeChoice

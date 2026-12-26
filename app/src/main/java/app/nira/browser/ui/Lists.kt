@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -92,6 +93,7 @@ import app.nira.browser.PlayerActivity
 import app.nira.browser.R
 import app.nira.browser.data.Search
 import app.nira.browser.data.ThemeChoice
+import app.nira.browser.data.WhenOver
 import app.nira.browser.download.DownloadService
 import app.nira.browser.download.Job
 import app.nira.browser.download.JobState
@@ -261,6 +263,7 @@ fun SettingsScreen(state: AppState, onDefault: () -> Unit, onClear: () -> Unit) 
         Row1(Icons.Rounded.DarkMode, stringResource(R.string.s_theme), note = stringResource(s.theme.label()), onClick = { pick = 2 })
         Row1(Icons.Rounded.OpenInBrowser, stringResource(R.string.s_default), onClick = onDefault)
         Toggle(Icons.Rounded.Headphones, R.string.s_play, R.string.s_play_b, s.playOn) { s.playOn = it }
+        Row1(Icons.Rounded.SkipNext, stringResource(R.string.s_over), Modifier.testTag("whenOver"), note = stringResource(s.whenOver.label()), onClick = { pick = 5 })
         Section(R.string.s_protection)
         Toggle(Icons.Rounded.Shield, R.string.s_shields, R.string.s_shields_b, s.shieldsOn) { s.shieldsOn = it }
         Toggle(Icons.Rounded.Lock, R.string.s_https, R.string.s_https_b, s.httpsFirst) { s.httpsFirst = it }
@@ -282,6 +285,7 @@ fun SettingsScreen(state: AppState, onDefault: () -> Unit, onClear: () -> Unit) 
         1 -> Choice(R.string.s_search, Search.entries.map { it to it.label }, s.search, { s.search = it; pick = 0 }) { pick = 0 }
         2 -> Choice(R.string.s_theme, ThemeChoice.entries.map { it to stringResource(it.label()) }, s.theme, { s.theme = it; pick = 0 }) { pick = 0 }
         4 -> Choice(R.string.s_sub, SUB_LANGUAGES.map { it to language(it) }, s.subLang, { s.subLang = it; pick = 0 }) { pick = 0 }
+        5 -> Choice(R.string.s_over, WhenOver.entries.map { it to stringResource(it.label()) }, s.whenOver, { s.whenOver = it; state.browser.tabs.forEach { t -> t.tellWhenOver() }; pick = 0 }) { pick = 0 }
         3 -> Ask(stringResource(R.string.s_clear_title), stringResource(R.string.s_clear_body), stringResource(R.string.clear), stringResource(R.string.cancel), { pick = 0; onClear() }, { pick = 0 }, danger = true)
     }
 }
@@ -367,6 +371,7 @@ fun LicencesScreen(state: AppState) = Screen {
     }
 }
 
+private fun WhenOver.label() = when (this) { WhenOver.SUGGESTED -> R.string.over_suggested; WhenOver.STOP -> R.string.over_stop; WhenOver.AGAIN -> R.string.over_again }
 private fun ThemeChoice.label() = when (this) { ThemeChoice.SYSTEM -> R.string.theme_system; ThemeChoice.LIGHT -> R.string.theme_light; ThemeChoice.DARK -> R.string.theme_dark }
 
 @Composable

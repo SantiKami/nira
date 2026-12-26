@@ -222,4 +222,8 @@
     <string name="s_play_b">เสียงเล่นต่อเมื่อออกจากแอปหรือปิดหน้าจอ</string>
     <string name="note_finished">ดาวน์โหลดเสร็จ</string>
     <plurals name="downloading_n"><item quantity="other">กำลังดาวน์โหลด %d รายการ</item></plurals>
+    <string name="s_over">เมื่อวิดีโอใน YouTube จบ</string>
+    <string name="over_suggested">เล่นเรื่องที่ YouTube แนะนำ</string>
+    <string name="over_stop">หยุด ไม่เล่นเรื่องอื่น</string>
+    <string name="over_again">เล่นเรื่องเดิมซ้ำ</string>
 </resources>

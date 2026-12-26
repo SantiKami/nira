@@ -1,5 +1,6 @@
 package app.nira.browser.download
 
+import app.nira.browser.data.WhenOver
 import app.nira.browser.web.UrlTools
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,22 +19,41 @@ if(!v||location.pathname!='/watch'||!q.get('v')||v.loop||v.paused||v.ended||!isF
 return {id:q.get('v'),list:q.get('list'),left:Math.round((v.duration-v.currentTime)/(v.playbackRate||1)*1000)}})()"""
 
     /** The rows of the list beside the video, and whose turn it is. */
-    private const val ROWS = """function row(a){try{return new URL(a.href).searchParams.get('v')}catch(e){}}
-var rows=Array.from(document.querySelectorAll('ytm-playlist-panel-video-renderer')).map(function(r){return {on:r.getAttribute('aria-selected')=='true',a:r.querySelector('a[href*="/watch"]')}}).filter(function(r){return r.a});"""
+    private const val ROWS = """function own(l){return l&&!/^RD/.test(l)?l:null}
+function row(a){try{return new URL(a.href).searchParams.get('v')}catch(e){}}
+function rows(){return Array.from(document.querySelectorAll('ytm-playlist-panel-video-renderer')).map(function(r){return {on:r.getAttribute('aria-selected')=='true',a:r.querySelector('a[href*="/watch"]')}}).filter(function(r){return r.a})}"""
 
     /**
      * What follows: the next one of the list the page shows, otherwise what YouTube answers when asked as the page itself does.
      * The whole list over and over is fine; a mixed order the page does itself. The answer lands where [ANSWER] finds it.
      */
-    fun askNext(id: String, list: String?) = """(function(id,list){var k=Symbol.for('nira:next');window[k]=null;$ROWS
+    fun askNext(id: String, list: String?, over: WhenOver) = """(function(id,list,over){var k=Symbol.for('nira:next');window[k]=null;$ROWS
 var on=document.querySelectorAll('[class*=playlist-engagement-panel] button[aria-pressed=true]'),mode='NORMAL';
 if(list&&on.length){if(on.length>1||!on[0].closest('.icon-loop_active'))return window[k]={};mode='LOOP'}
-if(list){var at=rows.findIndex(function(r){return r.on&&row(r.a)==id});if(at<0)at=rows.findIndex(function(r){return row(r.a)==id});
-var n=at<0?null:rows[at+1]||(mode=='LOOP'?rows[0]:null);if(n)return window[k]={id:row(n.a),list:list}}
+if(list){var l=rows(),at=l.findIndex(function(r){return r.on&&row(r.a)==id});if(at<0)at=l.findIndex(function(r){return row(r.a)==id});
+var n=at<0?null:l[at+1]||(mode=='LOOP'||over=='AGAIN'?l[0]:null);if(n&&over!='SUGGESTED'&&(!own(list)||row(n.a)==id))n=null;if(n)return window[k]={id:row(n.a),list:list}}
+if(over!='SUGGESTED')return window[k]={};
 var b={context:ytcfg.get('INNERTUBE_CONTEXT'),videoId:id};if(list)b.playlistId=list;
 fetch('/youtubei/v1/next?prettyPrint=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()}).then(function(j){
 var c=j.contents,s=((c.singleColumnWatchNextResults||c.twoColumnWatchNextResults).autoplay.autoplay.sets||[]).filter(function(x){return x.mode==mode})[0],w=s.autoplayVideo.watchEndpoint;
-window[k]={id:w.videoId,list:w.playlistId}}).catch(function(){window[k]={}})})(${JSONObject.quote(id)},${list?.let(JSONObject::quote)})"""
+window[k]={id:w.videoId,list:w.playlistId}}).catch(function(){window[k]={}})})(${JSONObject.quote(id)},${list?.let(JSONObject::quote)},"$over")"""
+
+    /**
+     * Keeps the page from going on to what YouTube suggests: just before the end it goes back to the start, and stops there or plays again.
+     * Stopping at the end itself isn't enough, YouTube takes that for the end and goes on.
+     * A list's own order, repeat and shuffle stay the page's business; so does everything when its rows can't be found.
+     */
+    fun whenOver(over: WhenOver) = """(function(over){var k=Symbol.for('nira:over');if(k in window){window[k]=over;return}
+Object.defineProperty(window,k,{value:over,writable:true});$ROWS
+function mine(v){return window[k]!='SUGGESTED'&&!window[Symbol.for('nira:hold')]&&location.pathname=='/watch'&&v.tagName=='VIDEO'&&isFinite(v.duration)&&v.duration>0&&!v.loop&&!document.querySelector('.ad-showing')}
+function left(v){return (v.duration-v.currentTime)/(v.playbackRate||1)}
+function next(){var q=new URLSearchParams(location.search);if(!own(q.get('list')))return null;
+if(!rows().length||document.querySelector('[class*=playlist-engagement-panel] button[aria-pressed=true]'))return 'page';
+var l=rows(),at=l.findIndex(function(r){return r.on});if(at<0)at=l.findIndex(function(r){return row(r.a)==q.get('v')});
+return at<0||l[at+1]?'page':window[k]=='AGAIN'&&l.length>1?l[0]:null}
+function back(v){v.currentTime=0;if(window[k]=='AGAIN'){var p=v.play();if(p)p.catch(function(){})}else v.pause()}
+document.addEventListener('timeupdate',function(e){var v=e.target;if(!mine(v)||v.paused||left(v)>.6||next())return;back(v)},true);
+document.addEventListener('ended',function(e){var v=e.target;if(!mine(v))return;var n=next();if(n=='page')return;e.stopImmediatePropagation();if(n)n.a.click();else back(v)},true)})("$over")"""
 
     /** Keeps the page's video silent, whatever the page does; with [still] it also stops as soon as it starts. */
     fun hush(on: Boolean, still: Boolean) = """(function(on,still){var k=Symbol.for('nira:hold'),p=document.querySelector('video');
@@ -42,7 +62,7 @@ window[k]=on?still?2:1:0;if(on&&p){p.muted=true;if(still)p.pause()}})($on,$still
 
     /** To another video as if it had been tapped: the page then knows the way back to the one before. */
     fun go(id: String, list: String?) = """(function(id,list){if(new URLSearchParams(location.search).get('v')==id)return;$ROWS
-var r=list&&rows.filter(function(r){return row(r.a)==id})[0],a=r&&r.a;if(!a){a=document.createElement('a');a.href='/watch?v='+id+(list?'&list='+list:'');a.style.display='none';document.body.appendChild(a);setTimeout(function(){a.remove()},0)}
+var r=list&&rows().filter(function(r){return row(r.a)==id})[0],a=r&&r.a;if(!a){a=document.createElement('a');a.href='/watch?v='+id+(list?'&list='+list:'');a.style.display='none';document.body.appendChild(a);setTimeout(function(){a.remove()},0)}
 a.click()})(${JSONObject.quote(id)},${list?.let(JSONObject::quote)})"""
 
     /** Where the page's video is. */

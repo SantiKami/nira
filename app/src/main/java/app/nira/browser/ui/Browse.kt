@@ -103,9 +103,10 @@ private fun Page(tab: Tab) {
         modifier = Modifier.fillMaxSize().testTag("page"),
         update = { frame ->
             val web = tab.web
-            if (frame.getChildAt(0) !== web) {
+            // This runs once more for the page that has just made room for another tab.
+            if (!tab.away && frame.getChildAt(0) !== web) {
                 frame.removeAllViews()
-                web?.let { (it.parent as? ViewGroup)?.removeView(it); frame.addView(it) }
+                web?.let { (it.parent as? ViewGroup)?.removeView(it); frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
             }
         },
         onRelease = { it.removeAllViews() },

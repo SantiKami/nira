@@ -93,9 +93,9 @@ class PhoneTest {
         until("page $path") { tab.url == root + path && tab.title.isNotEmpty() && tab.progress == 1f }
     }
 
-    private fun js(code: String): Any? {
+    private fun js(code: String, on: Tab = tab): Any? {
         val answer = CompletableFuture<String>()
-        ui { tab.web!!.evaluateJavascript(code) { answer.complete(it) } }
+        ui { on.web!!.evaluateJavascript(code) { answer.complete(it) } }
         return JSONTokener(answer.get(10, TimeUnit.SECONDS)).nextValue()
     }
 
@@ -505,6 +505,89 @@ class PhoneTest {
         val paused = CompletableFuture<String>()
         page.post { page.evaluateJavascript("document.querySelector('video').paused") { paused.complete(it) } }
         assertEquals("plays on in front", "false", paused.get(10, TimeUnit.SECONDS))
+    }
+
+    /** A page that, like YouTube, stops its video when it learns that it is hidden. */
+    private fun playPageThatStopsWhenHidden(path: String): Tab {
+        open(path, "<video src='/clip.mp4' loop playsinline></video><script>var hidden=0;document.addEventListener('visibilitychange',function(){if(document.hidden){hidden++;document.querySelector('video').pause()}})</script>" +
+            "<div onclick=\"document.querySelector('video').play()\" $everywhere>play</div>")
+        tapPage()
+        val end = System.currentTimeMillis() + 10_000
+        while (time <= 0.3 && System.currentTimeMillis() < end) Thread.sleep(200)
+        assertTrue("playing", time > 0.3)
+        return tab
+    }
+
+    @Test fun songGoesOnInAnotherTab() {
+        fun paused(t: Tab) = js("document.querySelector('video').paused", t)
+        val song = playPageThatStopsWhenHidden("/song")
+        ui { state.browser.add() }
+        until("kept") { PagePlayService.tab === song }
+        Thread.sleep(2000)
+        assertEquals("plays under the new tab", false, paused(song)); assertEquals(0, js("hidden", song))
+        rule.onNodeWithTag("search").assertIsDisplayed()
+
+        // Reading something else, also with a frame in it, and going from there to yet another tab.
+        open("/read", "<iframe src='/frame'></iframe><div onclick='window.hit=1' $everywhere>read</div>")
+        tapPage(); Thread.sleep(500)
+        assertEquals("taps reach the page that is seen", 1, js("window.hit"))
+        val read = tab
+        ui { state.browser.add(after = read) }
+        Thread.sleep(1500)
+        assertTrue("the song stays the one that is kept", ui { PagePlayService.tab === song && song.shelved && !read.shelved })
+        assertEquals(false, paused(song))
+
+        // From the notification, and with the app out of sight.
+        device.executeShellCommand("cmd media_session dispatch pause"); Thread.sleep(1500)
+        assertEquals(true, paused(song))
+        device.executeShellCommand("cmd media_session dispatch play"); Thread.sleep(1500)
+        assertEquals(false, paused(song))
+
+        ui { state.browser.select(song) }; rule.waitForIdle()
+        until("let go") { PagePlayService.tab == null && !song.shelved && song.web!!.isAttachedToWindow }
+        Thread.sleep(1000)
+        assertEquals("plays on in front", false, paused(song)); assertEquals(0, js("hidden", song))
+
+        // There and back within one moment.
+        ui { state.browser.add(after = song); state.browser.select(song) }; rule.waitForIdle()
+        Thread.sleep(1500)
+        assertTrue("on screen", ui { PagePlayService.tab == null && !song.shelved && song.web!!.isAttachedToWindow })
+        assertEquals(false, paused(song))
+        ui { val other = state.browser.add(after = song); state.browser.close(song); assertTrue(other === tab) }
+        until("closing its tab ends it") { PagePlayService.tab == null && song.web == null }
+    }
+
+    @Test fun songUnderAnotherTabPlaysOnWhenTheAppIsLeft() {
+        val again = ui { Intent(rule.activity.intent).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        val song = playPageThatStopsWhenHidden("/song")
+        ui { state.browser.add() }
+        until("kept") { PagePlayService.tab === song }
+        device.pressHome(); Thread.sleep(3000)
+        assertEquals(false, js("document.querySelector('video').paused", song)); assertEquals(0, js("hidden", song))
+        app.startActivity(again); Thread.sleep(3000)
+        assertTrue("still kept", ui { PagePlayService.tab === song })
+        assertEquals(false, js("document.querySelector('video').paused", song))
+        ui { state.browser.add(after = song) }
+
+        // The newer video is the one that is heard and kept.
+        val second = playPageThatStopsWhenHidden("/second")
+        Thread.sleep(1000)
+        assertEquals(true, js("document.querySelector('video').paused", song))
+        ui { state.browser.add(after = second) }
+        until("the newer one is kept") { PagePlayService.tab === second && !song.shelved }
+        Thread.sleep(1000)
+        assertEquals(false, js("document.querySelector('video').paused", second))
+    }
+
+    @Test fun songStopsInAnotherTabWhenNotWanted() {
+        app.settings.playOn = false
+        try {
+            val song = playPageThatStopsWhenHidden("/song")
+            ui { state.browser.add() }
+            Thread.sleep(1500)
+            assertNull(PagePlayService.tab)
+            assertEquals(true, js("document.querySelector('video').paused", song))
+        } finally { app.settings.playOn = true }
     }
 
     @Test fun phoneStaysAwakeUntilTheNextSong() {

@@ -29,11 +29,12 @@ class Browser(private val host: Tab.Host, private val settings: Settings) {
     }
 
     fun select(tab: Tab) {
-        if (tab !== current) current.pauseMedia()
+        if (tab !== current) current.leaveScreen()
         current = tab
+        tab.comeBack()
         tab.wake()
         // Keep the nearest few pages alive; the rest come back where they were left.
-        tabs.filter { it !== tab && it.web != null }.dropLast(live).forEach { it.sleep() }
+        tabs.filter { it !== tab && it.web != null }.dropLast(live).filterNot { it.shelved }.forEach { it.sleep() }
         save()
     }
 
@@ -58,7 +59,7 @@ class Browser(private val host: Tab.Host, private val settings: Settings) {
     fun closeAll() { tabs.toList().forEach { it.destroy() }; tabs.clear(); tabs += Tab(host); current = tabs[0]; save() }
 
     /** Memory is needed elsewhere: only the page someone will come back to, and one that is playing, stay loaded. */
-    fun spare() = tabs.filter { it !== current && it.web != null && it !== PagePlayService.tab }.forEach { it.sleep() }
+    fun spare() = tabs.filter { it !== current && it.web != null && it !== PagePlayService.tab && !it.shelved }.forEach { it.sleep() }
 
     /** Pages kept loaded besides the one on screen. With little memory, the page being read needs it more. */
     private val live = ActivityManager.MemoryInfo().also { host.activity.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.let { if (it.totalMem < 5_000_000_000) 1 else 3 }

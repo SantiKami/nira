@@ -68,6 +68,7 @@ import app.nira.browser.ui.isDark
 import app.nira.browser.ui.size
 import app.nira.browser.web.Leave
 import app.nira.browser.web.LeaveRules
+import app.nira.browser.web.Shelf
 import app.nira.browser.web.Tab
 import app.nira.browser.web.UrlTools
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity(), Tab.Host {
     lateinit var state: AppState; private set
     override val activity get() = this
 
+    override val shelf by lazy { Shelf(this).also { findViewById<ViewGroup>(android.R.id.content).addView(it, 0, ViewGroup.LayoutParams(-1, -1)) } }
     private var fullView by mutableStateOf<View?>(null)
     val isFull get() = fullView != null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
@@ -112,7 +114,7 @@ class MainActivity : ComponentActivity(), Tab.Host {
 
     override fun onStart() { super.onStart(); nira.downloads.carryOn() }
 
-    override fun onResume() { super.onResume(); PagePlayService.back(this) }
+    override fun onResume() { super.onResume(); state.browser.current.comeBack() }
 
     /** Android lets a player that starts out of sight speak only if its service began while the app could still be seen. */
     override fun onPause() { super.onPause(); state.browser.current.beforeLeaving() }

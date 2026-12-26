@@ -60,9 +60,10 @@ class PagePlayService : Service() {
             PAUSE -> set(false)
             STOP -> end()
             else -> {
+                coming = maxOf(0, coming - 1)
                 val t = tab
-                if (t == null) stopSelf() else {
-                    if (page !== t) { ahead?.release(); page = t; ahead = Ahead(this, scope, t) { playing = ahead?.now == null || ahead!!.wantsToPlay; show() } }
+                if (t == null) { if (coming == 0) stopSelf() } else {
+                    if (page !== t) { ahead?.release(); page?.run { pauseMedia(); rest() }; page = t; ahead = Ahead(this, scope, t) { playing = ahead?.now == null || ahead!!.wantsToPlay; show() } }
                     playing = ahead?.now == null || ahead!!.wantsToPlay
                     quiet = 0
                     t.playsAlone(false); ahead?.leave()
@@ -165,13 +166,19 @@ class PagePlayService : Service() {
         /** The page being kept alive, or null when none is. */
         var tab: Tab? = null; private set
         private var service: PagePlayService? = null
+        /** Starts Android hasn't delivered yet. It ends the app if such a service is stopped before it began. */
+        private var coming = 0
 
         /** True while a song of this page sounds without the page. */
         fun carries(page: Tab) = service?.run { this.page === page && ahead?.now != null } == true
 
+        /** True while a page other than this one is kept and playing. */
+        fun othersPlay(than: Tab) = service?.run { page != null && page !== than && playing } == true
+
         fun keep(context: Context, page: Tab) {
             tab = page
             context.startForegroundService(Intent(context, PagePlayService::class.java))
+            coming++
         }
 
         /** Back on screen: the page looks after itself again. */
@@ -188,6 +195,7 @@ class PagePlayService : Service() {
         /** This page is going away. */
         fun stop(context: Context, page: Tab) { if (tab === page || service?.page === page) { tab = null; halt(context) } }
 
-        private fun halt(context: Context) { context.stopService(Intent(context, PagePlayService::class.java)) }
+        /** One that is still to begin finds nothing to play and stops by itself. */
+        private fun halt(context: Context) { if (coming == 0) context.stopService(Intent(context, PagePlayService::class.java)) }
     }
 }

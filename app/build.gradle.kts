@@ -19,8 +19,8 @@ android {
         applicationId = "app.nira.browser"
         minSdk = 34
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.2.9"
+        versionCode = 13
+        versionName = "1.2.10"
         // Where new versions of the app are announced; empty = the app doesn't look. Set in gradle.properties.
         buildConfigField("String", "UPDATE_URL", "\"${providers.gradleProperty("nira.updateUrl").getOrElse("")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

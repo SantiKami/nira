@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.net.http.SslError
 import android.os.Bundle
 import android.os.Message
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -57,6 +58,18 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
+/** Lies under everything else, unseen and out of reach, with the size a page had on screen. */
+class Shelf(context: Context) : FrameLayout(context) {
+    init { alpha = 0f; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS; descendantFocusability = FOCUS_BLOCK_DESCENDANTS }
+    override fun dispatchTouchEvent(e: MotionEvent) = false
+
+    fun take(page: View) {
+        val size = if (page.width > 0) LayoutParams(page.width, page.height) else LayoutParams(-1, -1)
+        (page.parent as? ViewGroup)?.removeView(page)
+        addView(page, size)
+    }
+}
+
 enum class PageProblem { OFFLINE, NOT_SECURE, NO_HTTPS, CRASHED, OTHER }
 
 /** One browser tab. The WebView is created the first time a page is needed. */
@@ -70,6 +83,8 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
         fun close(tab: Tab)
         fun pickFiles(params: WebChromeClient.FileChooserParams, done: ValueCallback<Array<Uri>>): Boolean
         fun fullscreen(view: View?, callback: WebChromeClient.CustomViewCallback?)
+        /** Where a page stays while it plays and another tab is on screen. */
+        val shelf: Shelf
         fun visited(url: String, title: String)
         fun popupBlocked()
     }
@@ -198,15 +213,37 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
     fun askPlaying(answer: (Boolean) -> Unit) {
         val w = web ?: return answer(false)
         w.evaluateJavascript(PageScripts.IS_PLAYING) {
-            // Players embedded from another site can't be asked, but the phone knows whether there is sound.
-            answer(it == "2" || it == "1" && !PlaybackService.running && host.activity.getSystemService(AudioManager::class.java).isMusicActive)
+            // Players embedded from another site can't be asked, but the phone knows whether there is sound. YouTube's own is never in a frame, and the phone hears a song for some seconds after its end.
+            answer(it == "2" || it == "1" && !UrlTools.isYouTube(url) && !PlaybackService.running && !PagePlayService.othersPlay(this) && host.activity.getSystemService(AudioManager::class.java).isMusicActive)
         }
     }
 
     private val inFront get() = host.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
+    /** Another tab is on screen. */
+    var away by mutableStateOf(false); private set
+    val shelved get() = web?.parent is Shelf
+
+    /** Another tab comes on screen. A page that plays goes on; it must not leave the window for a moment, or it would think it is hidden and stop. */
+    fun leaveScreen() {
+        away = true
+        val w = web ?: return
+        if (!settings.playOn) return pauseMedia()
+        host.shelf.take(w)
+        askPlaying { playing ->
+            if (!away || web !== w) return@askPlaying
+            if (playing || PagePlayService.carries(this)) PagePlayService.keep(host.activity, this) else { pauseMedia(); rest() }
+        }
+    }
+
+    /** On screen again: the page looks after itself. */
+    fun comeBack() {
+        away = false
+        if (PagePlayService.tab === this) PagePlayService.back(host.activity)
+    }
+
     /** Tells the page it is out of sight, after having kept that from it. */
-    fun rest() { full?.hide() ?: (web as? PageView)?.hide() }
+    fun rest() { if (away && shelved) host.shelf.removeView(web) else full?.hide() ?: (web as? PageView)?.hide() }
 
     /** The page's fullscreen video while it is on the screen. It then gets the news about the window instead of the page. */
     private var full: FullView? = null

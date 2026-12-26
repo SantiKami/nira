@@ -16,7 +16,6 @@ import android.os.IBinder
 import android.os.PowerManager
 import app.nira.browser.MainActivity
 import app.nira.browser.R
-import app.nira.browser.download.PageInfo
 import app.nira.browser.web.Tab
 import app.nira.browser.web.UrlTools
 import kotlinx.coroutines.CoroutineScope
@@ -66,7 +65,7 @@ class PagePlayService : Service() {
                     if (page !== t) { ahead?.release(); page = t; ahead = Ahead(this, scope, t) { playing = ahead?.now == null || ahead!!.wantsToPlay; show() } }
                     playing = ahead?.now == null || ahead!!.wantsToPlay
                     quiet = 0
-                    t.playsAlone(false); ahead?.share()
+                    t.playsAlone(false); ahead?.leave()
                     show(); watching?.cancel(); watching = scope.launch { watch() }
                 }
             }
@@ -98,37 +97,6 @@ class PagePlayService : Service() {
                 if (quiet * STEP > PATIENCE) end()
             }
         }
-    }
-
-    /** The app is in front again: the page opens the song that sounds, and takes over once it plays. */
-    private suspend fun comeBack(ahead: Ahead) {
-        val page = page ?: return stopSelf()
-        val paused = !ahead.wantsToPlay
-        page.playsAlone(true)
-        var opened = ahead.openPage()
-        var idle = 0
-        while (true) {
-            delay(300)
-            // Paused, and the page doesn't play either: a minute is enough.
-            idle = if (ahead.wantsToPlay) 0 else idle + 1
-            if (idle > 200) break
-            val now = ahead.now
-            // Opened something else, or the page got the song back already: whatever it does now is right.
-            if (now == null || PageInfo.videoId(page.url) != opened?.id) break
-            if (now != opened) { opened = ahead.openPage(); continue }
-            val there = page.song()?.first ?: continue
-            if (there.id != now.id) continue
-            if (now.loop) page.loopList()
-            if (paused) page.pauseMedia() else {
-                // The sound here goes on until the page is where the song is and has loaded enough.
-                page.unmute(false); page.seek(ahead.seconds)
-                for (i in 1..60) { delay(200); if (page.flowing()) break }
-                page.unmute()
-            }
-            break
-        }
-        page.playsAlone(false)
-        stopSelf()
     }
 
     private fun set(on: Boolean) {
@@ -214,7 +182,7 @@ class PagePlayService : Service() {
             val ahead = s?.ahead
             if (ahead?.now == null) return halt(context)
             s.watching?.cancel()
-            s.watching = s.scope.launch { s.comeBack(ahead) }
+            s.watching = s.scope.launch { ahead.giveBack(); s.stopSelf() }
         }
 
         /** This page is going away. */

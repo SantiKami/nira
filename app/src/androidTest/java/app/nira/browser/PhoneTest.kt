@@ -533,6 +533,8 @@ class PhoneTest {
                 .writeText("""{"title":"Title $id","formats":[{"ext":"m4a","vcodec":"none","acodec":"mp4a","protocol":"http","filesize":$size,"url":"${site.root}$file","http_headers":{"X-Test":"1"}}]}""")
         }
         pretend("https://m.youtube.com/watch?v=song-aaaaaa", "<video src='${site.root}/clip.mp4' playsinline></video><script>var over=0,F=$follows,V=document.querySelector('video');V.onended=function(){over++};window.ytcfg={get:function(){return {}}};" +
+            // Goes to another video without loading a page, as YouTube does.
+            "document.addEventListener('click',function(e){var a=e.target.closest('a');if(!a)return;e.preventDefault();history.pushState(null,'',a.href);V.src='${site.root}/clip.mp4?'+a.href.split('v=')[1];V.play()});" +
             "window.fetch=function(u,o){var n=F[JSON.parse(o.body).videoId];return Promise.resolve({json:function(){return {contents:{singleColumnWatchNextResults:{autoplay:{autoplay:{sets:[{mode:'NORMAL',autoplayVideo:n&&{watchEndpoint:{videoId:n}}}]}}}}}}})}</script>" +
             "<div onclick='V.play();V.playbackRate=.5' $everywhere>play</div>")
         tapPage(); Thread.sleep(700)
@@ -571,13 +573,16 @@ class PhoneTest {
 
     @Test fun pageGetsItsSongBackInFront() {
         songs("/clip.mp4", "/clip.mp4")
+        val steps = js("history.length") as Int
         device.pressHome()
         silence(25) { PagePlayService.carries(tab) }
         app.getSystemService(android.app.ActivityManager::class.java).appTasks.first().moveToFront()
-        until("page opens the song that sounds") { "v=song-bbbbbb" in tab.url && "t=" in tab.url }
-        assertTrue("sounds until the page does", ui { PagePlayService.carries(tab) })
-        open("/other", "Something else")
-        until("stops for another page", 5) { !PagePlayService.carries(tab) }
+        until("page takes over", 15) { !PagePlayService.carries(tab) }
+        // The clip lasts six seconds: on a busy phone the song after it may have begun meanwhile.
+        val song = listOf("?v=song-bbbbbb", "?v=song-cccccc").indexOf(js("location.search")) + 1
+        assertTrue("a song that sounded " + js("location.search"), song > 0)
+        assertEquals("heard", false, js("V.paused||V.muted"))
+        assertEquals("the page knows what came before", steps + song, js("history.length"))
     }
 
     @Test fun pagePlaysOnWhenTheNextSongCannotBeHad() {

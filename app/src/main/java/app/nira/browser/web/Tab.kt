@@ -153,11 +153,8 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     private suspend fun ask(script: String) = runCatching { JSONObject(answer(script).orEmpty()) }.getOrNull()
 
-    /** The video is running, not just about to. */
-    suspend fun flowing() = answer("(function(){var v=document.querySelector('video');return !!v&&!v.paused&&!v.seeking&&v.readyState>2})()") == "true"
-
     private fun song(o: JSONObject): Song? = o.optString("id").takeIf { Regex("[\\w-]{11}").matches(it) }?.let { id ->
-        Song(id, if (o.isNull("list")) null else o.getString("list").takeIf { Regex("[\\w-]+").matches(it) }, if (o.isNull("index")) null else o.getInt("index"), o.optBoolean("loop"))
+        Song(id, if (o.isNull("list")) null else o.getString("list").takeIf { Regex("[\\w-]+").matches(it) })
     }
 
     /** The YouTube video that is playing here, and the milliseconds left of it. */
@@ -165,7 +162,7 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     suspend fun songAfter(it: Song): Song? {
         if (!UrlTools.isYouTube(url)) return null
-        web?.evaluateJavascript(PageInfo.askNext(it.id, it.list, it.index), null)
+        web?.evaluateJavascript(PageInfo.askNext(it.id, it.list), null)
         repeat(40) { delay(250); ask(PageInfo.ANSWER)?.let { o -> return song(o) } }
         return null
     }
@@ -175,9 +172,15 @@ class Tab(private val host: Host, start: String = "", startTitle: String = "") {
 
     fun unmute(on: Boolean = true) { web?.evaluateJavascript("(function(){var p=document.querySelector('#movie_player'),v=document.querySelector('video');if($on&&p&&p.unMute)p.unMute();if(v)v.muted=${!on}})()", null) }
 
-    fun loopList() { web?.evaluateJavascript(PageInfo.LOOP, null) }
+    fun hush(on: Boolean, still: Boolean = false) { web?.evaluateJavascript(PageInfo.hush(on, still), null) }
+    fun go(to: Song) { web?.evaluateJavascript(PageInfo.go(to.id, to.list), null) }
+    /** The song is what is open, or what is just being opened. */
+    suspend fun shows(song: Song) = PageInfo.videoId(url) == song.id || answer("location.href")?.trim('"')?.let(PageInfo::videoId) == song.id
 
-    fun seek(seconds: Long) { web?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v&&Math.abs(v.currentTime-$seconds)>3)v.currentTime=$seconds})()", null) }
+    class Place(val at: Long, val paused: Boolean, val flows: Boolean)
+    suspend fun place(): Place? = ask(PageInfo.PLACE)?.run { Place(getLong("at"), getBoolean("paused"), getBoolean("flows")) }
+
+    fun playFrom(ms: Long) { web?.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.currentTime=${ms / 1000.0};var p=v.play();if(p)p.catch(function(){})}})()", null) }
 
     fun askPlaying(answer: (Boolean) -> Unit) {
         val w = web ?: return answer(false)

@@ -27,14 +27,15 @@ import kotlinx.coroutines.runInterruptible
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Where a YouTube video stands in what is being played. [list] and [index] only when it is part of a list; the first index is 0. The page counts differently, so that stays unknown until YouTube has told. [loop]: the list starts again after its end. */
-data class Song(val id: String, val list: String?, val index: Int?, val loop: Boolean = false) {
-    fun address(origin: String, seconds: Long) = "$origin/watch?v=$id" + (list?.let { "&list=$it" } ?: "") + "&t=${seconds}s"
+/** A YouTube video, and the list it is played from. */
+data class Song(val id: String, val list: String?) {
+    fun address(origin: String, ms: Long) = "$origin/watch?v=$id" + (list?.let { "&list=$it" } ?: "") + "&t=${ms / 1000}s"
 }
 
 /**
  * YouTube lets a page without ads wait before every song. With the screen off nobody needs the page, only the sound:
  * so the next song is fetched while the present one still plays, and follows it at once.
+ * The page follows silently from song to song, so that it knows the way back and is where the sound is when someone looks at it.
  * Whenever something here fails, the page plays on by itself as it always did.
  */
 @OptIn(UnstableApi::class)
@@ -50,7 +51,9 @@ class Ahead(private val context: Context, private val scope: CoroutineScope, pri
     var now: Song? = null; private set
     val title get() = now?.let { synchronized(sounds) { sounds[it.id] }?.title }
     val wantsToPlay: Boolean get() = player.playWhenReady
-    val seconds: Long get() = player.currentPosition / 1000
+    val at: Long get() = player.currentPosition
+    /** The page is being given its song back. */
+    private var returning = false
 
     private val player: ExoPlayer by lazy {
         // The player's own threads ask for the addresses.
@@ -79,7 +82,7 @@ class Ahead(private val context: Context, private val scope: CoroutineScope, pri
             // Its address may have gone bad. The page can still play it.
             (now ?: next)?.let { context.nira.media.forget(address(it)) }
             val song = now ?: return drop()
-            back(song, seconds)
+            back(song, at)
         }
     }
 
@@ -89,8 +92,6 @@ class Ahead(private val context: Context, private val scope: CoroutineScope, pri
      */
     suspend fun look(): Long? {
         now?.let { song ->
-            // The page was told to stop, but it may have been in the middle of loading something.
-            page.askPlaying { if (it && now != null) page.pauseMedia() }
             if (player.duration > 0 && player.duration - player.currentPosition < EARLY) prepare(song)
             return null
         }
@@ -157,53 +158,113 @@ class Ahead(private val context: Context, private val scope: CoroutineScope, pri
         // What has been played isn't needed any more.
         if (player.currentMediaItemIndex > 0) player.removeMediaItems(0, player.currentMediaItemIndex)
         synchronized(sounds) { sounds.keys.retainAll(setOf(now!!.id)) }
+        if (!returning) { page.hush(true, still = true); page.go(now!!) }
         changed()
     }
 
-    /** Quiet for calls and other apps, as usual. */
-    fun share() { if (now != null) { asked = SystemClock.elapsedRealtime(); player.setAudioAttributes(player.audioAttributes, true) } }
+    /** Out of sight again before the page had its song back. Quiet for calls and other apps, as usual. */
+    fun leave() {
+        val song = now ?: return
+        returning = false
+        page.hush(true, still = true); page.go(song)
+        asked = SystemClock.elapsedRealtime()
+        player.setAudioAttributes(player.audioAttributes, true)
+    }
 
     fun play(on: Boolean) { asked = SystemClock.elapsedRealtime(); player.playWhenReady = on }
 
-    /** The page takes over again. */
-    private fun back(song: Song?, seconds: Long) {
+    /** The page has to go on without this player. */
+    private fun back(song: Song?, ms: Long) {
         val on = wantsToPlay
         drop()
         after = null
-        if (song != null) {
-            page.playsAlone(true)
-            page.open(song.address(origin(), seconds))
-            scope.launch {
-                repeat(120) {
-                    delay(300)
-                    if (page.song()?.first?.id == song.id) { if (on) page.unmute() else page.pauseMedia(); return@launch page.playsAlone(false) }
-                }
-            }
+        if (song != null) scope.launch {
+            if (!on) page.hush(true)
+            open(song, ms)
+            for (i in 1..100) { if (page.place()?.flows == true) break; delay(300) }
+            if (!on) page.pauseMedia()
+            page.hush(false); page.unmute()
+            page.playsAlone(false)
         }
         changed()
     }
 
-    fun openPage(): Song? = now?.also {
+    /** Has the page play this, preferably without loading everything anew: then it would forget what came before. */
+    private suspend fun open(song: Song, ms: Long) {
+        page.playsAlone(true)
+        page.go(song)
+        repeat(15) { if (page.shows(song)) return page.playFrom(ms); delay(200) }
+        page.open(song.address(origin(), ms))
+    }
+
+    /** The app is in front again: the page takes over, at the very same place in the song, once it really plays. */
+    suspend fun giveBack() {
+        var song = now ?: return
+        val paused = !wantsToPlay
+        returning = true
         // The page starting to play would otherwise silence this player before anything is heard from the page.
         player.setAudioAttributes(player.audioAttributes, false)
-        page.open(it.address(origin(), seconds))
+        page.hush(true)
+        open(song, at)
+        var lead = 0L; var tries = 0; var ran = false; var idle = 0
+        while (true) {
+            delay(200)
+            // Paused, and the page doesn't play either: a minute is enough.
+            idle = if (wantsToPlay) 0 else idle + 1
+            // Opened something else, or the page got the song back already: whatever it does now is right.
+            if (idle > 300 || now == null) break
+            if (now == song && !page.shows(song)) {
+                // Near the end of a song the page may just be the first to go on to the next.
+                val follows = next?.let { page.shows(it) } == true
+                // Ours may have gone on while the page was asked.
+                if (now != song || follows && player.duration - at < 6000) continue
+                break
+            }
+            if (now != song) { song = now!!; ran = false; open(song, at); continue }
+            // Also after a page has been loaded anew.
+            page.hush(true)
+            val there = page.place() ?: continue
+            if (!there.flows) {
+                // It ran and was paused by hand.
+                if (ran && there.paused) break
+                continue
+            }
+            ran = true
+            if (paused) { page.playFrom(at); page.pauseMedia(); break }
+            val late = at - there.at
+            if (late in -NEAR..NEAR || tries >= 6) {
+                android.util.Log.i("Nira", "page has the song back, $late ms apart after $tries tries")
+                page.hush(false); page.unmute(); delay(150)
+                break
+            }
+            // Finding a place takes the page a moment, in which the song goes on.
+            tries++; lead = (lead + late).coerceIn(0, 4000)
+            page.playFrom(at + lead)
+            delay(400)
+        }
+        page.playsAlone(false)
     }
 
     private fun origin() = "https://" + page.url.substringAfter("://").substringBefore('/')
     private fun address(song: Song) = "https://www.youtube.com/watch?v=${song.id}"
 
     private fun drop() {
-        now = null; next = null
+        letGo(); next = null; returning = false
         // Otherwise the next one that is made ready would start at once.
         if (made) { player.pause(); player.stop(); player.clearMediaItems() }
     }
 
-    fun release() { work?.cancel(); now = null; if (made) player.release(); made = false }
+    /** The page may be heard again. */
+    private fun letGo() { if (now != null) { page.hush(false); page.unmute() }; now = null }
+
+    fun release() { work?.cancel(); letGo(); if (made) player.release(); made = false }
 
     private companion object {
         /** Asking takes seconds, on a slow phone maybe half a minute. Earlier than this it would often be for nothing. */
         const val EARLY = 180_000L
         /** Stops the page just before it would go on by itself. */
         const val CUT = 400L
+        /** Nobody notices this much, in milliseconds. */
+        const val NEAR = 250L
     }
 }

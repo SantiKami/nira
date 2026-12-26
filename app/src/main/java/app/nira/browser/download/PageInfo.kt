@@ -17,16 +17,37 @@ object PageInfo {
 if(!v||location.pathname!='/watch'||!q.get('v')||v.loop||v.paused||v.ended||!isFinite(v.duration))return null;
 return {id:q.get('v'),list:q.get('list'),left:Math.round((v.duration-v.currentTime)/(v.playbackRate||1)*1000)}})()"""
 
-    /** Asks YouTube, as the page itself does, what follows. The whole list over and over is fine; one song over and over, or a mixed order, the page does itself. The answer lands where [ANSWER] finds it. */
-    fun askNext(id: String, list: String?, index: Int?) = """(function(id,list,index){var k=Symbol.for('nira:next');window[k]=null;
+    /** The rows of the list beside the video, and whose turn it is. */
+    private const val ROWS = """function row(a){try{return new URL(a.href).searchParams.get('v')}catch(e){}}
+var rows=Array.from(document.querySelectorAll('ytm-playlist-panel-video-renderer')).map(function(r){return {on:r.getAttribute('aria-selected')=='true',a:r.querySelector('a[href*="/watch"]')}}).filter(function(r){return r.a});"""
+
+    /**
+     * What follows: the next one of the list the page shows, otherwise what YouTube answers when asked as the page itself does.
+     * The whole list over and over is fine; a mixed order the page does itself. The answer lands where [ANSWER] finds it.
+     */
+    fun askNext(id: String, list: String?) = """(function(id,list){var k=Symbol.for('nira:next');window[k]=null;$ROWS
 var on=document.querySelectorAll('[class*=playlist-engagement-panel] button[aria-pressed=true]'),mode='NORMAL';
 if(list&&on.length){if(on.length>1||!on[0].closest('.icon-loop_active'))return window[k]={};mode='LOOP'}
-var b={context:ytcfg.get('INNERTUBE_CONTEXT'),videoId:id};if(list)b.playlistId=list;if(list&&index!=null)b.playlistIndex=index;
+if(list){var at=rows.findIndex(function(r){return r.on&&row(r.a)==id});if(at<0)at=rows.findIndex(function(r){return row(r.a)==id});
+var n=at<0?null:rows[at+1]||(mode=='LOOP'?rows[0]:null);if(n)return window[k]={id:row(n.a),list:list}}
+var b={context:ytcfg.get('INNERTUBE_CONTEXT'),videoId:id};if(list)b.playlistId=list;
 fetch('/youtubei/v1/next?prettyPrint=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()}).then(function(j){
 var c=j.contents,s=((c.singleColumnWatchNextResults||c.twoColumnWatchNextResults).autoplay.autoplay.sets||[]).filter(function(x){return x.mode==mode})[0],w=s.autoplayVideo.watchEndpoint;
-window[k]={id:w.videoId,list:w.playlistId,index:w.index,loop:mode=='LOOP'}}).catch(function(){window[k]={}})})(${JSONObject.quote(id)},${list?.let(JSONObject::quote)},$index)"""
-    /** A page that is opened anew has forgotten that its list should start again. The button comes some time after the video. */
-    const val LOOP = """(function(){var n=0,t=setInterval(function(){var b=document.querySelector('ytm-playlist-loop-button-renderer .icon-loop button');if(b)b.click();if(b||++n>20)clearInterval(t)},500)})()"""
+window[k]={id:w.videoId,list:w.playlistId}}).catch(function(){window[k]={}})})(${JSONObject.quote(id)},${list?.let(JSONObject::quote)})"""
+
+    /** Keeps the page's video silent, whatever the page does; with [still] it also stops as soon as it starts. */
+    fun hush(on: Boolean, still: Boolean) = """(function(on,still){var k=Symbol.for('nira:hold'),p=document.querySelector('video');
+if(!(k in window)){Object.defineProperty(window,k,{value:0,writable:true});['play','volumechange','playing'].forEach(function(n){document.addEventListener(n,function(e){if(!window[k])return;if(!e.target.muted)e.target.muted=true;if(n=='playing'&&window[k]>1)e.target.pause()},true)})}
+window[k]=on?still?2:1:0;if(on&&p){p.muted=true;if(still)p.pause()}})($on,$still)"""
+
+    /** To another video as if it had been tapped: the page then knows the way back to the one before. */
+    fun go(id: String, list: String?) = """(function(id,list){if(new URLSearchParams(location.search).get('v')==id)return;$ROWS
+var r=list&&rows.filter(function(r){return row(r.a)==id})[0],a=r&&r.a;if(!a){a=document.createElement('a');a.href='/watch?v='+id+(list?'&list='+list:'');a.style.display='none';document.body.appendChild(a);setTimeout(function(){a.remove()},0)}
+a.click()})(${JSONObject.quote(id)},${list?.let(JSONObject::quote)})"""
+
+    /** Where the page's video is. */
+    const val PLACE = """(function(){var v=document.querySelector('video');if(!v)return null;
+return {at:Math.round(v.currentTime*1000),paused:v.paused,flows:!v.paused&&!v.seeking&&v.readyState>2}})()"""
     const val ANSWER = "window[Symbol.for('nira:next')]"
 
     /** The page keeps its last video around while the next one opens, so the id has to match. */
